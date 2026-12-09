@@ -22,9 +22,9 @@ Status: `idea` · `in progress` · `done`
 
 | Plugin | What it does | API / auth notes | Plans | Status |
 | --- | --- | --- | --- | --- |
-| Microsoft 365 (Outlook mail + calendar) | Mail and calendar for M365 tenants | Microsoft Graph, oauth2 | all | idea |
-| WhatsApp | Reach a Stick on WhatsApp | One shared hub number we pay for; Meta fees from tenant credits (control #310/#311) | all | idea |
+| Microsoft 365 (Outlook mail + calendar) | Mail and calendar for M365 tenants | Microsoft Graph, oauth2 | all | in progress |
+| WhatsApp | Reach a Stick on WhatsApp | One shared hub number we pay for; Meta fees from tenant credits (control #310/#311) | all | in progress |
 | eTenders portal | Submit tenders on the portal | Tenant's own supplier login; owner Approve before submit; Ray to show the real submit pages | pro, team, ultra | idea |
-| QuickBooks Online | Accounting | Intuit oauth2 | all | idea |
-| Google Drive | Read/write docs | Google oauth2 | all | idea |
-| Slack | Post and read channels | Slack oauth2 bot | team, ultra | idea |
+| QuickBooks Online | Accounting | Intuit oauth2 | all | in progress |
+| Google Drive | Search, read, create files and folders | Google oauth2 (full Drive scope) | all | in progress |
+| Slack | Post and read channels | Slack oauth2 bot | team, ultra | in progress |
