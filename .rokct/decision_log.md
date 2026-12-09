@@ -77,3 +77,15 @@ POTENTIAL.md.
   fleet callers do. Not yet run on GitHub.
 - The Google Drive upload uses a hand-built multipart body. Confirm it against
   the live API.
+
+## 2026-12-09 — GitHub plugin excluded
+
+The GitHub plugin is not moved into this repo. It stays in sticks-server.
+POTENTIAL.md marks it `excluded`. Remaining moves: Email, Xero, Gmail, Google Calendar.
+
+## 2026-12-09 — SETUP.md per plugin
+
+Each plugin has a `SETUP.md` covering registration, environment variables, sign-in,
+tests and open items. Registration is stated as-is: the Pulsar `connect`/`status`/`refresh`
+functions are not yet registered as `api.connectors.<id>.*` commands, and no OAuth
+callback exists in core. Sage is the only plugin with registered commands.
