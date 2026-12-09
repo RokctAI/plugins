@@ -83,9 +83,8 @@ POTENTIAL.md.
 The GitHub plugin is not moved into this repo. It stays in sticks-server.
 POTENTIAL.md marks it `excluded`. Remaining moves: Email, Xero, Gmail, Google Calendar.
 
-## 2026-12-09 — SETUP.md per plugin
+## 2026-12-09 — MANUAL.md per plugin
 
-Each plugin has a `SETUP.md` covering registration, environment variables, sign-in,
-tests and open items. Registration is stated as-is: the Pulsar `connect`/`status`/`refresh`
-functions are not yet registered as `api.connectors.<id>.*` commands, and no OAuth
-callback exists in core. Sage is the only plugin with registered commands.
+Each plugin has a `MANUAL.md` listing only the steps a person must do by hand (app
+registrations, keys to add to `production.env`). Setup notes were removed as too
+broad. The Pulsar registration gap is recorded in the guide, not per plugin.
