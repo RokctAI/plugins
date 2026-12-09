@@ -13,6 +13,8 @@
 | --- | --- | --- |
 | `SAGE_ZA_API_KEY` | occultation `production.env`, or site config `sage_za_api_key` | Our partner key from Sage. Sent as the `apikey` query value. |
 | `SAGE_ZA_BASE_URL` | optional env | Overrides the API base. Default is the Sage SA reseller API 2.0.0. |
+
+**Owner:** `SAGE_ZA_API_KEY` is not in `production.env` yet. It comes from Sage SA as a partner, not from a registration we create. Add it when Sage issues it.
 | `PULSAR_PLUGINS_ROOT` | Pulsar deployment env | Path to a checkout of `RokctAI/plugins`. The loader reads `plugins/<id>/manifest.json` under it. |
 | `PULSAR_SDK_ROOT` | Pulsar deployment env | Root of the SDK repos. Core's `sdk_paths.py` finds `pulsar_map` (and the other SDK packages) under `<root>/zones/map/pulsar/src`. This is why `zones` mattered: core's Pulsar gateway imports `pulsar_map` at startup. |
 
@@ -25,7 +27,7 @@
 ## Still needed
 
 - Core Email (`pulsar/connectors_email.py`) must stay in core. Sage imports `_mailbox_owner` and `_stick_requester` from it. Moving Email is a separate change.
-- The partner key from Sage was still pending in the earlier notes. Confirm it is issued before enabling on any tenant.
+- Owner: the Sage SA partner key is pending. Do not enable Sage for any tenant until it is in `production.env`.
 - Core PR #1874 is draft. Until it merges, Sage still lives in core and this plugin is not loaded.
 
 ## Tests
