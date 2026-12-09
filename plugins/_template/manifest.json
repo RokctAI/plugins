@@ -1,0 +1,16 @@
+{
+  "id": "_template",
+  "name": "Example",
+  "summary": "Copy this folder to start a plugin.",
+  "icon": "icon.svg",
+  "category": "other",
+  "plans": ["all"],
+  "sides": {
+    "pulsar": {"module": "pulsar/connector.py"},
+    "sticks": {"entry": "sticks/index.ts", "tools": ["example_list"]}
+  },
+  "auth": "api_key",
+  "platform_keys": [],
+  "user_fields": [{"key": "api_key", "label": "API key", "secret": true}],
+  "writes_need_approval": true
+}
