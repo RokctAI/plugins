@@ -81,13 +81,15 @@ POTENTIAL.md.
 ## 2026-12-09 — Sage moved from core (draft, paired with core PR #1874)
 
 - Source: `core/pulsar/pulsar/connectors_sage.py` and its test. Moved verbatim to
-  `plugins/sage/pulsar/connector.py`. Commands and behaviour are unchanged.
-- Core PR #1874 (draft) deletes the old module and test, and adds
-  `pulsar/plugin_loader.py`. The loader imports `plugins/<id>/pulsar/connector.py`
-  for every plugin listed in `PULSAR_PLUGINS_ROOT`. Without that env var, Sage stops
-  working. Set it on every Pulsar deployment before merging core.
-- Core has no existing loader for this layout. `sdk_cmds_v16` expects
-  `<root>/<repo>/<sdk>/pulsar/`, which does not match `plugins/<id>/pulsar/`.
+  `plugins/sage/pulsar/cmds.py`. Commands and behaviour are unchanged.
+- Core PR #1874 (draft) deletes the old module and test, and extends
+  `sdk_cmds_v16.cmd_files` to scan `PULSAR_PLUGINS_ROOT/plugins/<id>/pulsar/` for
+  `cmds.json` / `cmds.py`. This reuses the existing loader instead of a second one.
+  Without that env var, Sage stops working. Set it on every Pulsar deployment before
+  merging core.
+- `PULSAR_SDK_ROOT` cannot serve this repo: its layout is `plugins/plugins/<id>/pulsar`,
+  which does not match `<root>/<repo>/<sdk>/pulsar/`.
+- Plugin Pulsar modules are named `pulsar/cmds.py` on every plugin, to match the loader.
 - The Sage Pulsar module still imports `_mailbox_owner` and `_stick_requester` from
   `pulsar.connectors_email`. Email is not yet moved, so that dependency stays.
 - The plugin guide's `connect(user_fields)` / `status(connection)` contract does not
