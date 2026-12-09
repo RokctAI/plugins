@@ -1,16 +1,21 @@
 # plugins
 
-One curated home for every Sticks and Pulsar plugin (connector): manifest, connection code and Stick tools per folder.
+Our internal mini marketplace. Every plugin (connector) that Sticks or Pulsar
+can offer lives here, one folder each. The hub reads this catalogue to fill
+the app's **Plugins** screen, and the same connection works on both sides:
+an ERP-only tenant connects Gmail once, and the Stick uses that connection
+when the tenant moves to AI.
 
-Spawned by [RokctAI Factory](https://github.com/rokctai/factory) from <https://github.com/RokctAI/factory/issues/98>.
+- **Build time:** the hub's Pulsar and the Sticks engine take **all** plugins.
+  There is no per-build choice.
+- **Runtime:** each manifest's `plans` decides who sees a plugin.
 
-## Status
+Start with [GUIDE.md](GUIDE.md).
 
-Nothing is built yet. The full brief lives in [docs/spec.md](docs/spec.md); the
-build instructions for the agent live in [AGENTS.md](AGENTS.md).
-
-## Getting started
-
-```bash
-bash .rokct/bootstrap.sh   # installs the Rokct agent protocol into this repo
-```
+| Folder | What it is |
+| --- | --- |
+| `plugins/<id>/` | One plugin: manifest, icon, Pulsar code, Stick tools |
+| `plugins/_template/` | Copy this to start a new one |
+| `schema/manifest.schema.json` | The manifest rules |
+| `scripts/check.py` | Validates every plugin (runs in CI) |
+| `POTENTIAL.md` | Plugins to build or move in; anyone can pick one up |
