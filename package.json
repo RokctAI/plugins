@@ -1,0 +1,11 @@
+{
+  "name": "plugins",
+  "private": true,
+  "description": "Sticks and Pulsar plugins. Sticks tests run here; Pulsar tests run in Python.",
+  "scripts": {
+    "test": "node scripts/run-sticks-tests.mjs"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0"
+  }
+}

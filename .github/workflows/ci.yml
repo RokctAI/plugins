@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions: write-all
+
+jobs:
+  # Validates every plugins/<id>/manifest.json against the schema and the
+  # tools exported from each sticks/index.ts.
+  manifests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Validate manifests
+        run: |
+          pip install jsonschema
+          python3 scripts/check.py
+
+  # Runs plugins/<id>/pulsar/tests/ (Python unittest) via the shared workflow.
+  pulsar:
+    uses: RokctAI/shared-workflows/.github/workflows/universal-pulsar-ci.yml@8ae7e2483b5667a3a344dc0c8f3603c96fb3bea2 # shared-workflows main @ 2026-12-09
+    secrets: inherit
+
+  # Runs plugins/<id>/sticks/*.test.ts via `npm test` (tsx). No build step:
+  # this repo has no app to build.
+  sticks:
+    uses: RokctAI/shared-workflows/.github/workflows/universal-node-ci.yml@8ae7e2483b5667a3a344dc0c8f3603c96fb3bea2 # shared-workflows main @ 2026-12-09
+    with:
+      package-manager: npm
+      run-build: false
+      run-test: true
+      test-command: npm test
+    secrets: inherit
