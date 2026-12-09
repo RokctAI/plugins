@@ -1,21 +1,42 @@
 import json
-import os
 import sys
+import types
 import unittest
 from unittest import mock
 
-# The connector imports pulsar core (sdk_fx_v16, sdk_cmds_v16). CI sets PULSAR_CORE to core/pulsar.
-# With PULSAR_CORE set, an import failure is a test failure. Without it (local runs), the tests skip.
-_core = os.environ.get("PULSAR_CORE")
-if _core:
-    if _core not in sys.path:
-        sys.path.insert(0, _core)
-    import connector as m
-else:
-    m = None
+
+def _stub(name, **attrs):
+    """Register a stand-in module so the connector's core imports resolve without the Pulsar gateway."""
+    mod = types.ModuleType(name)
+    mod.__dict__.update(attrs)
+    sys.modules[name] = mod
+    return mod
 
 
-@unittest.skipIf(m is None, "pulsar core not on PYTHONPATH (set PULSAR_CORE)")
+# connector.py imports core Pulsar modules. Importing the real ones pulls in the whole gateway and SDK
+# packages from other repos (pulsar_map, zones). These tests exercise the connector's own logic only.
+_pulsar = _stub("pulsar")
+for _name, _attrs in (
+    ("sdk_fx_v16", dict(
+        conf={},
+        session=types.SimpleNamespace(user="Guest"),
+        db=types.SimpleNamespace(commit=lambda: None),
+        get_password=lambda *a, **k: None,
+        set_password=lambda *a, **k: None,
+        log_error=lambda *a, **k: None,
+        get_traceback=lambda: "",
+    )),
+    ("sdk_cmds_v16", dict(fn=lambda *a, **k: None)),
+    ("connectors_email", dict(
+        _mailbox_owner=lambda: "owner@example.test",
+        _stick_requester=lambda user: None,
+    )),
+):
+    setattr(_pulsar, _name, _stub("pulsar." + _name, **_attrs))
+
+import connector as m  # noqa: E402
+
+
 class SageConnector(unittest.TestCase):
     def test_cmds_registered_under_sage_namespace(self):
         for key, *_ in m._CMDS:
