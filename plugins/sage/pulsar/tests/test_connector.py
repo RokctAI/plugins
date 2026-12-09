@@ -34,7 +34,7 @@ for _name, _attrs in (
 ):
     setattr(_pulsar, _name, _stub("pulsar." + _name, **_attrs))
 
-import connector as m  # noqa: E402
+import cmds as m  # noqa: E402
 
 
 class SageConnector(unittest.TestCase):
