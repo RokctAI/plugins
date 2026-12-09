@@ -1,0 +1,35 @@
+import os
+import unittest
+from unittest import mock
+
+from connector import connect, refresh, status
+
+
+class ConnectTest(unittest.TestCase):
+    def test_stores_tokens(self):
+        rec = connect({"access_token": "a", "refresh_token": "r"})
+        self.assertTrue(status(rec)["connected"])
+
+    def test_missing_refresh_rejected(self):
+        with self.assertRaises(ValueError):
+            connect({"access_token": "a"})
+
+
+class RefreshTest(unittest.TestCase):
+    def test_refresh_replaces_access_token(self):
+        env = {"GOOGLE_OAUTH_CLIENT_ID": "id", "GOOGLE_OAUTH_CLIENT_SECRET": "sec"}
+        fake = mock.Mock(return_value={"access_token": "new", "expires_in": 3600})
+        with mock.patch.dict(os.environ, env):
+            rec = refresh({"access_token": "old", "refresh_token": "r"}, post=fake)
+        self.assertEqual(rec["access_token"], "new")
+        self.assertEqual(rec["refresh_token"], "r")
+        self.assertEqual(fake.call_args[0][1]["grant_type"], "refresh_token")
+
+    def test_refresh_requires_platform_keys(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(ValueError):
+                refresh({"refresh_token": "r"}, post=mock.Mock())
+
+
+if __name__ == "__main__":
+    unittest.main()

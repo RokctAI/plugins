@@ -1,0 +1,16 @@
+{
+  "id": "m365",
+  "name": "Microsoft 365",
+  "summary": "Outlook mail and calendar for Microsoft 365 accounts.",
+  "icon": "icon.svg",
+  "category": "email",
+  "plans": ["all"],
+  "sides": {
+    "pulsar": {"module": "pulsar/connector.py"},
+    "sticks": {"entry": "sticks/index.ts", "tools": ["m365_list_mail", "m365_list_events", "m365_send_mail", "m365_create_event"]}
+  },
+  "auth": "oauth2",
+  "platform_keys": ["MS_GRAPH_CLIENT_ID", "MS_GRAPH_CLIENT_SECRET"],
+  "user_fields": [],
+  "writes_need_approval": true
+}
