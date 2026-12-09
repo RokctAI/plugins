@@ -6,7 +6,7 @@
   "category": "messaging",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/connector.py"},
+    "pulsar": {"module": "pulsar/cmds.py"},
     "sticks": {"entry": "sticks/index.ts", "tools": ["whatsapp_send_text", "whatsapp_send_template"]}
   },
   "auth": "api_key",

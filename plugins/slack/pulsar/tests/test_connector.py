@@ -1,6 +1,6 @@
 import unittest
 
-from connector import connect, status
+from cmds import connect, status
 
 
 class ConnectTest(unittest.TestCase):

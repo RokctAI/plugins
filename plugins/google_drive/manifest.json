@@ -6,7 +6,7 @@
   "category": "storage",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/connector.py"},
+    "pulsar": {"module": "pulsar/cmds.py"},
     "sticks": {"entry": "sticks/index.ts", "tools": ["gdrive_search_files", "gdrive_read_file", "gdrive_create_folder", "gdrive_create_text_file"]}
   },
   "auth": "oauth2",

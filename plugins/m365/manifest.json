@@ -6,7 +6,7 @@
   "category": "email",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/connector.py"},
+    "pulsar": {"module": "pulsar/cmds.py"},
     "sticks": {"entry": "sticks/index.ts", "tools": ["m365_list_mail", "m365_list_events", "m365_send_mail", "m365_create_event"]}
   },
   "auth": "oauth2",
