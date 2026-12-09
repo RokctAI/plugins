@@ -99,3 +99,13 @@ POTENTIAL.md.
 - Pulsar tests run only when `PULSAR_CORE` is set (CI sets it). Locally they skip.
   Core's Pulsar imports need packages beyond `requirements.txt` (e.g. `pulsar_map`),
   so they were not run locally.
+## 2026-12-09 — GitHub plugin excluded
+
+The GitHub plugin is not moved into this repo. It stays in sticks-server.
+POTENTIAL.md marks it `excluded`. Remaining moves: Email, Xero, Gmail, Google Calendar.
+
+## 2026-12-09 — MANUAL.md per plugin
+
+Each plugin has a `MANUAL.md` listing only the steps a person must do by hand (app
+registrations, keys to add to `production.env`). Setup notes were removed as too
+broad. The Pulsar registration gap is recorded in the guide, not per plugin.

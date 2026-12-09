@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest import mock
 
-from connector import connect, status
+from cmds import connect, status
 
 
 class ConnectTest(unittest.TestCase):

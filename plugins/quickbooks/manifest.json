@@ -6,7 +6,7 @@
   "category": "accounting",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/connector.py"},
+    "pulsar": {"module": "pulsar/cmds.py"},
     "sticks": {"entry": "sticks/index.ts", "tools": ["qbo_list_invoices", "qbo_get_invoice", "qbo_list_customers", "qbo_create_customer", "qbo_create_invoice"]}
   },
   "auth": "oauth2",
