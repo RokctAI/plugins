@@ -11,7 +11,7 @@ Status: `idea` · `in progress` · `done`
 
 | Plugin | Today lives in | Auth | Plans | Status | What's left |
 | --- | --- | --- | --- | --- | --- |
-| Email (IMAP/SMTP) | core `pulsar/connectors_email.py` (`api.connectors.email.*`, core #1839/#1840) | imap_smtp | all | idea | Move code to `plugins/email/pulsar`, add Stick send/read tools (sends need owner Approve), core loader, delete old file |
+| Email (IMAP/SMTP) | core `pulsar/connectors_email.py` (`api.connectors.email.*`, core #1839/#1840) | imap_smtp | all | in progress | Move code to `plugins/email/pulsar`, add Stick send/read tools (sends need owner Approve), core loader, delete old file |
 | Sage (SA) | core `pulsar/connectors_sage.py` (core #1869) | api_key: our `SAGE_ZA_API_KEY` + user's Sage login + companyid | all | idea | Move code; write Stick tools over the cmds; partner key from Sage SA still pending |
 | GitHub | sticks-server `github-app.ts`, patch 0031/0033 (#178, #193) | github_app (App in SticksPlatforms org; keys `STICKS_GITHUB_APP_*`) | all | excluded | Not moving. Stays in sticks-server (decision 2026-12-09). |
 | Xero | engine `connections/*` | oauth2 | all | idea | Move sign-in to the shared Pulsar connection; Stick tools |
