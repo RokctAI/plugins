@@ -14,6 +14,8 @@
 | `WHATSAPP_ACCESS_TOKEN` | occultation `production.env` | Meta system user token for the WhatsApp Cloud API. |
 | `WHATSAPP_PHONE_NUMBER_ID` | occultation `production.env` | The one hub number we pay for. |
 
+**Owner:** not in `production.env` yet. No existing key covers WhatsApp. Create the Meta Business app and Cloud API number, generate a system user token, then add both values to `production.env`.
+
 ## Meta requirements
 
 - Graph API version `v20.0` (hard-coded in `sticks/index.ts`).
@@ -22,8 +24,8 @@
 
 ## Still needed
 
-- A Meta Business app, the phone number registered to the Cloud API, and the token above.
-- At least one approved template for outside-window messages.
+- Owner: Meta Business app, the hub number registered to the Cloud API, and the token above.
+- Owner: at least one approved template for outside-window messages, created in Meta Business Manager.
 - No live message has been sent. Tests mock `fetch`.
 
 ## Tests

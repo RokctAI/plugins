@@ -14,6 +14,8 @@
 | `SLACK_CLIENT_ID` | occultation `production.env` | Slack app client id. |
 | `SLACK_CLIENT_SECRET` | occultation `production.env` | Slack app client secret. Used by the install flow. |
 
+**Owner:** not in `production.env` yet. No existing key covers Slack. Create the Slack app, then add both values to `production.env`.
+
 ## Install
 
 - Core runs the Slack OAuth install and passes `bot_token` (must start with `xoxb-`) and `team_id`. `connect()` rejects anything else.
@@ -23,7 +25,7 @@
 
 ## Still needed
 
-- Slack app with the scopes above, installed to each workspace.
+- Owner: Slack app with the scopes above, installed to each workspace.
 - The install callback that stores `bot_token` and `team_id`.
 - Private channels are not listed (`types=public_channel` only). The bot must be invited to a channel before it can read or post in it.
 - No live call has been made. Tests mock `fetch`.

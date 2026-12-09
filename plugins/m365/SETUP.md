@@ -14,6 +14,8 @@
 | `MS_GRAPH_CLIENT_ID` | occultation `production.env` | Azure app client id. Read by `refresh()`. |
 | `MS_GRAPH_CLIENT_SECRET` | occultation `production.env` | Azure app client secret. Read by `refresh()`. |
 
+**Owner:** not in `production.env` yet. No existing key covers Microsoft Graph. Register an Azure app (multi-tenant), then add both values to `production.env`.
+
 ## Sign-in
 
 - Authority: `https://login.microsoftonline.com/common/oauth2/v2.0/token` (multi-tenant, `common`).
@@ -23,7 +25,7 @@
 
 ## Still needed
 
-- Azure app registration with the scopes above, and admin consent for tenants that need it.
+- Owner: Azure app with the scopes above, and admin consent for tenants that need it.
 - The OAuth callback that produces the token set, and a rule that calls `refresh()` when `expires_at` has passed.
 - Graph's `sendMail` and `events` calls are covered by unit tests with mocked `fetch`. No live call has been made.
 

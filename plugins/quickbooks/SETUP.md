@@ -14,6 +14,8 @@
 | `QBO_CLIENT_ID` | occultation `production.env` | Intuit app client id. |
 | `QBO_CLIENT_SECRET` | occultation `production.env` | Intuit app client secret. Used with Basic auth in `refresh()`. |
 
+**Owner:** not in `production.env` yet. No existing key covers QuickBooks. Create the Intuit developer app, then add both values to `production.env`.
+
 ## Sign-in
 
 - Token endpoint: `https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer`.
@@ -23,7 +25,7 @@
 
 ## Still needed
 
-- Intuit developer app with production keys, and approval to use the accounting scope.
+- Owner: Intuit app with production keys, and approval to use the accounting scope.
 - The OAuth callback that stores `realm_id`, and a rule that calls `refresh()` when `expires_at` has passed.
 - No live API call has been made. Tests mock `fetch`.
 

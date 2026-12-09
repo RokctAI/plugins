@@ -14,6 +14,8 @@
 | `GOOGLE_OAUTH_CLIENT_ID` | occultation `production.env` | Google OAuth client id. |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | occultation `production.env` | Google OAuth client secret. Read by `refresh()`. |
 
+**Owner:** not in `production.env` yet. `GOOGLE_API_KEY` and `GOOGLE_MAPS_API_KEY` are API keys and cannot be used for OAuth. Create a Google OAuth client in Google Cloud, then add both values to `production.env`.
+
 ## Sign-in
 
 - Token endpoint: `https://oauth2.googleapis.com/token`.
@@ -23,7 +25,7 @@
 
 ## Still needed
 
-- Google Cloud project with the Drive API enabled and the OAuth consent screen verified for the full Drive scope.
+- Owner: Google Cloud project with the Drive API enabled and the OAuth consent screen verified for the full Drive scope.
 - The OAuth callback and the refresh rule (same as the other OAuth plugins).
 - Upload uses a hand-built multipart body. It has not been checked against the live API.
 - No live call has been made. Tests mock `fetch`.
