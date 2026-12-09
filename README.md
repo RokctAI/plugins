@@ -18,3 +18,4 @@ Start with [GUIDE.md](GUIDE.md).
 | `plugins/_template/` | Copy this to start a new one |
 | `schema/manifest.schema.json` | The manifest rules |
 | `scripts/check.py` | Validates every plugin (runs in CI) |
+| `POTENTIAL.md` | Plugins to build or move in; anyone can pick one up |
