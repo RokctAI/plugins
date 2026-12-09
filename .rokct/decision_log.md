@@ -77,3 +77,25 @@ POTENTIAL.md.
   fleet callers do. Not yet run on GitHub.
 - The Google Drive upload uses a hand-built multipart body. Confirm it against
   the live API.
+
+## 2026-12-09 — Sage moved from core (draft, paired with core PR #1874)
+
+- Source: `core/pulsar/pulsar/connectors_sage.py` and its test. Moved verbatim to
+  `plugins/sage/pulsar/connector.py`. Commands and behaviour are unchanged.
+- Core PR #1874 (draft) deletes the old module and test, and adds
+  `pulsar/plugin_loader.py`. The loader imports `plugins/<id>/pulsar/connector.py`
+  for every plugin listed in `PULSAR_PLUGINS_ROOT`. Without that env var, Sage stops
+  working. Set it on every Pulsar deployment before merging core.
+- Core has no existing loader for this layout. `sdk_cmds_v16` expects
+  `<root>/<repo>/<sdk>/pulsar/`, which does not match `plugins/<id>/pulsar/`.
+- The Sage Pulsar module still imports `_mailbox_owner` and `_stick_requester` from
+  `pulsar.connectors_email`. Email is not yet moved, so that dependency stays.
+- The plugin guide's `connect(user_fields)` / `status(connection)` contract does not
+  match Sage. Sage is a set of registered cmds with its own password store. The move
+  keeps Sage's shape.
+- Sage has no Stick tools in the existing code. The seven tools in
+  `sticks/index.ts` are new. They call `ctx.pulsar.call(cmd, args)`, which is an
+  assumed interface of the Sticks engine. Not verified against the engine.
+- Pulsar tests run only when `PULSAR_CORE` is set (CI sets it). Locally they skip.
+  Core's Pulsar imports need packages beyond `requirements.txt` (e.g. `pulsar_map`),
+  so they were not run locally.
