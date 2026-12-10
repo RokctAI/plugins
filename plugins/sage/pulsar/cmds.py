@@ -41,7 +41,8 @@ import urllib.parse
 import urllib.request
 
 from pulsar import sdk_fx_v16 as fx
-from pulsar.connectors_email import _mailbox_owner as _account_owner, _stick_requester
+from pulsar import connector_access
+from pulsar.connector_access import stick_requester as _stick_requester
 
 STORE = "Sage Accounting Account"  # password-store key only
 BASE = os.environ.get("SAGE_ZA_BASE_URL") or "https://resellers.accounting.sageone.co.za/api/2.0.0/"
@@ -71,7 +72,7 @@ def _user():
 
 def _owner():
     try:
-        return _account_owner()
+        return connector_access.mailbox_owner(SageError)
     except Exception as e:  # EmailError text is user-safe; reword for Sage
         raise SageError(str(e).replace("reads or sends mail", "uses Sage").replace("mailbox", "Sage account"))
 

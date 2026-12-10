@@ -111,3 +111,29 @@ POTENTIAL.md marks it `excluded`. Remaining moves: Email, Xero, Gmail, Google Ca
 Each plugin has a `MANUAL.md` listing only the steps a person must do by hand (app
 registrations, keys to add to `production.env`). Setup notes were removed as too
 broad. The Pulsar registration gap is recorded in the guide, not per plugin.
+
+## 2026-12-10 — Email moved from core (draft, paired with core PR #1875)
+
+- Source: core/pulsar/pulsar/connectors_email.py and its test. Moved to
+  plugins/email/pulsar/cmds.py (copy, then wired to the shared rules).
+- The two shared rules Sage also needs (stick_requester, mailbox_owner) moved to
+  core pulsar/connector_access.py, so no plugin imports another. Sage now imports from
+  connector_access, not from connectors_email.
+- Core PR #1875 (draft, stacked on #1874) deletes the old module, its test and the
+  http_api.py import. Email loads only with PULSAR_PLUGINS_ROOT set.
+- Not moved: the Sticks side in sticks-server (overlay/apps/sticks-engine/src/email-plugin.ts).
+  The engine import path for plugin Sticks tools is not defined, so it stays there.
+- gent/agent/pulsar/cmds.py has its own copy of the same helpers and email code. Out of
+  scope here; it needs its own decision.
+
+## 2026-12-10 — Gmail and Google Calendar built as new plugins
+
+- Gmail is a separate plugin (plugins/gmail), not part of Email. Email is any IMAP/SMTP mailbox
+  with an app password; Gmail is the Google account connection (OAuth, Gmail scopes). An earlier note here said
+  Gmail folds into Email. That was wrong.
+- Google Calendar (plugins/google_calendar) has no existing source. It is built new on the same Google OAuth
+  client as Drive.
+- Both use pulsar/cmds.py with connect/status/refresh (same shape as Drive), Sticks tools that call Google
+  APIs with ctx.connection.access_token, stub-free unit tests with mocked HTTP, and MANUAL.md steps.
+- Not verified against Google's live APIs. Gmail and Calendar scopes are restricted or sensitive and need Google
+  verification before production use.

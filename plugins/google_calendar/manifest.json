@@ -1,0 +1,16 @@
+{
+  "id": "google_calendar",
+  "name": "Google Calendar",
+  "summary": "List, check and create events in Google Calendar.",
+  "icon": "icon.svg",
+  "category": "calendar",
+  "plans": ["all"],
+  "sides": {
+    "pulsar": {"module": "pulsar/cmds.py"},
+    "sticks": {"entry": "sticks/index.ts", "tools": ["calendar_list_events", "calendar_free_busy", "calendar_create_event"]}
+  },
+  "auth": "oauth2",
+  "platform_keys": ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
+  "user_fields": [],
+  "writes_need_approval": true
+}

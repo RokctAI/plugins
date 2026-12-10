@@ -27,9 +27,9 @@ for _name, _attrs in (
         get_traceback=lambda: "",
     )),
     ("sdk_cmds_v16", dict(fn=lambda *a, **k: None)),
-    ("connectors_email", dict(
-        _mailbox_owner=lambda: "owner@example.test",
-        _stick_requester=lambda user: None,
+    ("connector_access", dict(
+        mailbox_owner=lambda error_cls: "owner@example.test",
+        stick_requester=lambda user: None,
     )),
 ):
     setattr(_pulsar, _name, _stub("pulsar." + _name, **_attrs))
