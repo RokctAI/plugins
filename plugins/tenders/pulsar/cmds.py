@@ -1,0 +1,364 @@
+# Copyright (c) 2026 ROKCT INTELLIGENCE (PTY) LTD
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, version 3.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+"""Tenders and grants plugin, Pulsar side. Moved unchanged from the agent SDK (agent/pulsar/cmds.py, 2026-12-10).
+
+Commands keep their names (api.sticks.tenders.*): the Sticks app's Tenders screen and the engine's tenders plugin
+call them by those names. The Sticks side (tenders_* tools, portal Submit lock) stays in the Sticks engine.
+
+Ray's rules carried here:
+- Only the owner sets what to look for and records compliance documents; a Stick may not.
+- Accepting a match is a POST (a write), so it runs only after the owner taps Approve.
+- A bid is never sent from our platform email: only the owner's own connected mailbox or the portal, each after
+  the owner's Approve (Ray 2026-12-07).
+"""
+
+import inspect as _inspect
+import json
+import re
+
+from pulsar import sdk_fx_v16 as fx
+from pulsar.connector_access import stick_requester as _stick_requester
+
+_R = _inspect.Parameter.empty
+TIMEOUT = 25
+
+# -- tender and grant matching (Ray, 29 Nov 2026) ------------------------------------------------------------
+# The owner picks categories, provinces and keywords once. The responsible Stick reads tender_matches on its
+# routine and raises each match as a normal Approve/Decline ask; the owner's answer comes back through
+# tender_answer. Accept returns a project brief (deadline, briefing reminder, documents). Grants use the same flow.
+# Preferences and answers are site defaults (JSON); no new doctype. The feed is the opportunities registry JSON
+# (site config opportunities_tenders_url / opportunities_grants_url).
+
+KINDS = ("tender", "grant")
+MAX_MATCHES = 20
+
+
+class TenderError(Exception):
+    """A friendly, user-safe line."""
+
+
+def _kind(kind):
+    kind = (kind or "tender").strip().lower()
+    if kind not in KINDS:
+        raise TenderError("Pick tenders or grants.")
+    return kind
+
+
+def _clean_list(value):
+    if isinstance(value, str):
+        value = json.loads(value) if value.strip().startswith("[") else value.split(",")
+    return sorted({str(v).strip() for v in (value or []) if str(v).strip()})
+
+
+def _get_json(key, empty):
+    raw = fx.db.get_default(key)
+    try:
+        return json.loads(raw) if raw else empty
+    except ValueError:
+        return empty
+
+
+def matches(items, prefs, answered=()):
+    """Items that fit the preferences and are not answered yet. Empty filters match all; keywords match any word
+    in the title or focus area. Closed items are left out."""
+    cats = {c.lower() for c in prefs.get("categories") or []}
+    provs = {p.lower() for p in prefs.get("provinces") or []}
+    words = [w.lower() for w in prefs.get("keywords") or []]
+    out = []
+    for it in items or []:
+        slug = it.get("slug")
+        if not slug or slug in answered or str(it.get("status", "ACTIVE")).upper() not in ("ACTIVE", "OPEN", ""):
+            continue
+        if cats and str(it.get("category", "")).lower() not in cats:
+            continue
+        prov = str(it.get("province", "")).lower()
+        if provs and prov not in provs and prov != "national":
+            continue
+        text = (str(it.get("title", "")) + " " + str(it.get("focus_area", ""))).lower()
+        if words and not any(w in text for w in words):
+            continue
+        out.append(it)
+    return out
+
+
+def project_brief(item):
+    """What an accepted tender or grant becomes: a project with a deadline, a briefing reminder and documents."""
+    deadline = item.get("closing_date") or item.get("deadline")
+    if not re.match(r"^\d{4}-\d{2}-\d{2}", str(deadline or "")):
+        deadline = None
+    tasks = []
+    if str(item.get("is_there_a_briefing_session", "")).lower() == "yes":
+        must = str(item.get("is_it_compulsory", "")).lower() == "yes"
+        tasks.append({"title": ("Attend compulsory briefing" if must else "Attend briefing"),
+                      "when": item.get("briefing_date_and_time"), "where": item.get("briefing_venue")})
+    tasks.append({"title": "Check compliance documents (tax clearance, CIDB, B-BBEE)"})
+    tasks.append({"title": "Prepare and submit the pack", "when": deadline})
+    return {"title": str(item.get("title", "")).replace("Tender Opportunity: ", "").replace("Grant Opportunity: ", ""),
+            "deadline": deadline, "link": item.get("direct_link") or item.get("applying_link"),
+            "documents": item.get("tender_documents"), "tasks": tasks, "source": item.get("slug")}
+
+
+COMPLIANCE_DOCS = (
+    ("tax_clearance", "Tax clearance (SARS tax compliance PIN)"),
+    ("csd", "CSD registration"),
+    ("bbbee", "B-BBEE certificate or affidavit"),
+    ("cidb", "CIDB grading"),
+)
+
+
+def _clean_compliance(raw):
+    """The owner's documents on file: for each, held (bool), expires (YYYY-MM-DD or none) and an optional note
+    such as the CIDB grade or B-BBEE level. Unknown keys are dropped."""
+    if isinstance(raw, str):
+        raw = json.loads(raw or "{}")
+    out = {}
+    for key, _label in COMPLIANCE_DOCS:
+        v = (raw if isinstance(raw, dict) else {}).get(key)
+        v = v if isinstance(v, dict) else {}
+        exp = str(v.get("expires") or "")[:10]
+        out[key] = {"held": bool(v.get("held")),
+                    "expires": exp if re.match(r"^\d{4}-\d{2}-\d{2}$", exp) else None,
+                    "note": str(v.get("note") or "").strip()[:60]}
+    return out
+
+
+def compliance_gaps(item, profile, today):
+    """Step 4: what the owner is missing for one tender or grant, as short lines. CIDB counts only for
+    construction. A document that lapses before the closing date (or is already lapsed) counts as missing.
+    Empty list means ready."""
+    deadline = item.get("closing_date") or item.get("deadline")
+    deadline = str(deadline)[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", str(deadline or "")) else None
+    gaps = []
+    for key, label in COMPLIANCE_DOCS:
+        if key == "cidb" and "construction" not in str(item.get("category", "")).lower():
+            continue
+        d = (profile or {}).get(key) or {}
+        if not d.get("held"):
+            gaps.append("No %s on file" % label)
+        elif d.get("expires") and d["expires"] < today:
+            gaps.append("%s expired on %s" % (label, d["expires"]))
+        elif d.get("expires") and deadline and d["expires"] < deadline:
+            gaps.append("%s expires on %s, before the closing date" % (label, d["expires"]))
+    return gaps
+
+
+def _compliance():
+    return _clean_compliance(_get_json("sticks_tender_compliance", {}))
+
+
+def _today():
+    return str(fx.nowdate())[:10]
+
+
+def _feed(kind):
+    url = fx.conf.get("opportunities_%ss_url" % kind)
+    if not url:
+        raise TenderError("The %s list is not set up yet." % kind)
+    r = fx.requests.get(url, timeout=TIMEOUT)
+    r.raise_for_status()
+    return r.json()
+
+
+def _tender_friendly(fn):
+    def run(*a, **kw):
+        try:
+            return fn(*a, **kw)
+        except TenderError as e:
+            return {"status": "error", "message": str(e)}
+        except Exception:
+            fx.log_error("tender matching", fx.get_traceback())
+            return {"status": "error", "message": "We could not load the list. Please try again."}
+    run.__name__ = fn.__name__
+    run.__wrapped__ = fn
+    return run
+
+
+def _signed_in():
+    user = fx.session.user
+    if not user or user == "Guest":
+        raise TenderError("Please sign in first.")
+    return user
+
+
+def choices(items):
+    """What the preference sheet offers: categories most used first, provinces by name (National always matches,
+    so it is not offered)."""
+    cats, provs = {}, set()
+    for it in items or []:
+        c = str(it.get("category") or "").strip()
+        if c:
+            cats[c] = cats.get(c, 0) + 1
+        p = str(it.get("province") or "").strip()
+        if p and p.lower() != "national":
+            provs.add(p)
+    return {"categories": sorted(cats, key=lambda c: (-cats[c], c)), "provinces": sorted(provs)}
+
+
+@_tender_friendly
+def tender_prefs_get(kind="tender"):
+    """The saved picks, and the choices the sheet offers (empty when the list is not set up or cannot load)."""
+    _signed_in()
+    kind = _kind(kind)
+    try:
+        offered = choices(_feed(kind))
+    except Exception:
+        offered = {"categories": [], "provinces": []}
+    return {"kind": kind, "prefs": _get_json("sticks_%s_prefs" % kind, {}), "choices": offered}
+
+
+@_tender_friendly
+def tender_prefs_set(kind="tender", categories=None, provinces=None, keywords=None):
+    """Only the person sets preferences, on their screen; a Stick may not."""
+    user = _signed_in()
+    if _stick_requester(user) is not None:
+        raise TenderError("Only you can change what to look for.")
+    kind = _kind(kind)
+    prefs = {"categories": _clean_list(categories), "provinces": _clean_list(provinces),
+             "keywords": _clean_list(keywords)}
+    fx.db.set_default("sticks_%s_prefs" % kind, json.dumps(prefs))
+    return {"status": "saved", "kind": kind, "prefs": prefs}
+
+
+@_tender_friendly
+def tender_matches(kind="tender"):
+    _signed_in()
+    kind = _kind(kind)
+    prefs = _get_json("sticks_%s_prefs" % kind, None)
+    if prefs is None:
+        return {"kind": kind, "matches": [], "message": "Choose what to look for first."}
+    answered = _get_json("sticks_%s_answers" % kind, {})
+    found = matches(_feed(kind), prefs, answered)
+    profile, today = _compliance(), _today()
+    shown = [dict(it, compliance_gaps=compliance_gaps(it, profile, today)) for it in found[:MAX_MATCHES]]
+    return {"kind": kind, "matches": shown, "more": max(0, len(found) - MAX_MATCHES)}
+
+
+@_tender_friendly
+def tender_compliance_get():
+    """The owner's compliance documents on file (step 4)."""
+    _signed_in()
+    return {"documents": _compliance(), "labels": dict(COMPLIANCE_DOCS)}
+
+
+@_tender_friendly
+def tender_compliance_set(documents=None):
+    """Only the person records their documents, on their screen; a Stick may not."""
+    user = _signed_in()
+    if _stick_requester(user) is not None:
+        raise TenderError("Only you can change your documents.")
+    docs = _clean_compliance(documents)
+    fx.db.set_default("sticks_tender_compliance", json.dumps(docs))
+    return {"status": "saved", "documents": docs}
+
+
+@_tender_friendly
+def tender_answer(slug, answer, kind="tender"):
+    """accept or decline one match. Accept creates the Project with its Tasks and returns the brief with its name."""
+    _signed_in()
+    kind = _kind(kind)
+    answer = (answer or "").strip().lower()
+    if answer not in ("accept", "decline"):
+        raise TenderError("Answer accept or decline.")
+    answers = _get_json("sticks_%s_answers" % kind, {})
+    if slug in answers:
+        return {"status": "already", "answer": answers[slug]}
+    item = next((i for i in _feed(kind) if i.get("slug") == slug), None) if answer == "accept" else None
+    if answer == "accept" and item is None:
+        raise TenderError("That %s is no longer listed." % kind)
+    brief = project_brief(item) if item else None
+    if brief:
+        brief["compliance_gaps"] = compliance_gaps(item, _compliance(), _today())
+    name = _make_project(brief, kind) if brief else None
+    answers[slug] = answer
+    fx.db.set_default("sticks_%s_answers" % kind, json.dumps(answers))
+    if brief:
+        brief["name"] = name
+    return {"status": answer + "ed", "project": brief}
+
+
+def tender_submitted(slug, reference, kind="tender"):
+    """Records that a Stick submitted an accepted tender on the portal after the owner approved, with the portal's
+    reference number (Ray 2026-12-07). Only an accepted tender can be marked; marking twice keeps the first."""
+    _signed_in()
+    kind = _kind(kind)
+    reference = (reference or "").strip()[:140]
+    if not reference:
+        raise TenderError("Give the portal's reference number.")
+    if _get_json("sticks_%s_answers" % kind, {}).get(slug) != "accept":
+        raise TenderError("Only an accepted %s can be marked submitted." % kind)
+    done = _get_json("sticks_%s_submissions" % kind, {})
+    if slug in done:
+        return {"status": "already", "submission": done[slug]}
+    done[slug] = {"reference": reference, "at": _today()}
+    fx.db.set_default("sticks_%s_submissions" % kind, json.dumps(done))
+    return {"status": "submitted", "submission": done[slug]}
+
+
+def project_docs(brief, kind="tender"):
+    """The Project and Task records an accepted tender or grant becomes (step 3). Pure, so it is tested alone."""
+    notes = ["Accepted %s: %s" % (kind, brief.get("source") or "")]
+    if brief.get("link"):
+        notes.append("Link: %s" % brief["link"])
+    if brief.get("documents"):
+        notes.append("Documents: %s" % (brief["documents"] if isinstance(brief["documents"], str)
+                                        else json.dumps(brief["documents"])))
+    project = {"doctype": "Project", "project_name": (brief.get("title") or brief.get("source") or kind)[:140],
+               "status": "Open", "notes": "\n".join(notes)}
+    if brief.get("deadline"):
+        project["expected_end_date"] = brief["deadline"][:10]
+    tasks = []
+    for t in brief.get("tasks") or []:
+        task = {"doctype": "Task", "subject": t["title"][:140], "status": "Open"}
+        when = str(t.get("when") or "")
+        if re.match(r"^\d{4}-\d{2}-\d{2}", when):
+            task["exp_end_date"] = when[:10]
+        extra = [x for x in (t.get("when") if t.get("when") and not task.get("exp_end_date") else None,
+                             t.get("where")) if x]
+        if extra:
+            task["description"] = " · ".join(str(x) for x in extra)
+        if t["title"].startswith("Check compliance") and brief.get("compliance_gaps"):
+            task["description"] = "Missing: " + "; ".join(brief["compliance_gaps"])
+        tasks.append(task)
+    return project, tasks
+
+
+def _make_project(brief, kind):
+    """Creates the Project and its Tasks on the tenant site. Runs only after the owner tapped Approve (the Sticks
+    plugin marks accept as a write). Returns the Project name, or None when this site has no Projects module."""
+    if not fx.db.exists("DocType", "Project"):
+        return None
+    project, tasks = project_docs(brief, kind)
+    doc = fx.get_doc(project).insert(ignore_permissions=True)
+    for t in tasks:
+        fx.get_doc(dict(t, project=doc.name)).insert(ignore_permissions=True)
+    return doc.name
+
+
+_CMDS = [
+    ("api.sticks.tenders.prefs_get", tender_prefs_get, [("kind", "tender")], None),
+    ("api.sticks.tenders.prefs_set", tender_prefs_set, [("kind", "tender"), ("categories", None), ("provinces", None),
+                                                        ("keywords", None)], ("POST",)),
+    ("api.sticks.tenders.matches", tender_matches, [("kind", "tender")], None),
+    ("api.sticks.tenders.compliance_get", tender_compliance_get, [], None),
+    ("api.sticks.tenders.compliance_set", tender_compliance_set, [("documents", _R)], ("POST",)),
+    ("api.sticks.tenders.answer", tender_answer, [("slug", _R), ("answer", _R), ("kind", "tender")], ("POST",)),
+    ("api.sticks.tenders.submitted", tender_submitted, [("slug", _R), ("reference", _R), ("kind", "tender")], None),
+]
+
+# Imported last: importing sdk_cmds_v16 loads every SDK and plugin cmds.py.
+from pulsar import sdk_cmds_v16 as sc  # noqa: E402
+
+for _path, _fn, _params, _methods in _CMDS:
+    sc.fn(_path, _params, _fn, guest=False, methods=_methods or ("GET", "POST"))
