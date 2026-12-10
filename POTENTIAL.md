@@ -15,8 +15,8 @@ Status: `idea` · `in progress` · `done`
 | Sage (SA) | core `pulsar/connectors_sage.py` (core #1869) | api_key: our `SAGE_ZA_API_KEY` + user's Sage login + companyid | all | idea | Move code; write Stick tools over the cmds; partner key from Sage SA still pending |
 | GitHub | sticks-server `github-app.ts`, patch 0031/0033 (#178, #193) | github_app (App in SticksPlatforms org; keys `STICKS_GITHUB_APP_*`) | all | excluded | Not moving. Stays in sticks-server (decision 2026-12-09). |
 | Xero | engine `connections/*` | oauth2 | all | idea | Move sign-in to the shared Pulsar connection; Stick tools |
-| Gmail | engine `connections/*` | oauth2 (Google) | all | idea | Same as Xero; may fold into Email as a provider |
-| Google Calendar | engine `connections/*` | oauth2 (Google) | all | idea | Shared calendar connector does not exist yet in core; build it here |
+| Gmail | engine `connections/*` | oauth2 (Google) | all | in progress | Same as Xero; may fold into Email as a provider |
+| Google Calendar | engine `connections/*` | oauth2 (Google) | all | in progress | Shared calendar connector does not exist yet in core; build it here |
 
 ## New ideas
 
@@ -28,3 +28,19 @@ Status: `idea` · `in progress` · `done`
 | QuickBooks Online | Accounting | Intuit oauth2 | all | in progress |
 | Google Drive | Search, read, create files and folders | Google oauth2 (full Drive scope) | all | in progress |
 | Slack | Post and read channels | Slack oauth2 bot | team, ultra | in progress |
+
+## Suggested next (business first, life second)
+
+Suggestions from me, not from the spec. Popular apps are a reference only; we do not depend on Composio. Auth and
+endpoints marked "confirm" must be checked against the vendor's docs before building. Where a Google or Microsoft
+client already exists, the plugin reuses it.
+
+| Plugin | Area | Why | Auth | Plans | Status |
+| --- | --- | --- | --- | --- | --- |
+| Notion | Business | Pages and databases for records and notes | oauth2 | all | suggested |
+| Google Sheets | Business | Read and write reports | oauth2 (Google client, reuse) | all | suggested |
+| Shopify | Business | Orders, products, stock for retail | oauth2 | pro, team, ultra (confirm) | suggested |
+| DocuSign | Business | Send and track contracts for signature | oauth2 | pro, team, ultra (confirm) | suggested |
+| Dropbox | Life | Files and folders | oauth2 | all | suggested |
+| Calendly | Life | Share availability, see bookings | oauth2 | all | suggested |
+| Splitwise | Life | Shared household expenses | oauth2 (confirm) | all | suggested |

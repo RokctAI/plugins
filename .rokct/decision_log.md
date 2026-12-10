@@ -125,3 +125,15 @@ broad. The Pulsar registration gap is recorded in the guide, not per plugin.
   The engine import path for plugin Sticks tools is not defined, so it stays there.
 - gent/agent/pulsar/cmds.py has its own copy of the same helpers and email code. Out of
   scope here; it needs its own decision.
+
+## 2026-12-10 — Gmail and Google Calendar built as new plugins
+
+- Gmail is a separate plugin (plugins/gmail), not part of Email. Email is any IMAP/SMTP mailbox
+  with an app password; Gmail is the Google account connection (OAuth, Gmail scopes). An earlier note here said
+  Gmail folds into Email. That was wrong.
+- Google Calendar (plugins/google_calendar) has no existing source. It is built new on the same Google OAuth
+  client as Drive.
+- Both use pulsar/cmds.py with connect/status/refresh (same shape as Drive), Sticks tools that call Google
+  APIs with ctx.connection.access_token, stub-free unit tests with mocked HTTP, and MANUAL.md steps.
+- Not verified against Google's live APIs. Gmail and Calendar scopes are restricted or sensitive and need Google
+  verification before production use.
