@@ -28,3 +28,27 @@ Status: `idea` · `in progress` · `done`
 | QuickBooks Online | Accounting | Intuit oauth2 | all | in progress |
 | Google Drive | Search, read, create files and folders | Google oauth2 (full Drive scope) | all | in progress |
 | Slack | Post and read channels | Slack oauth2 bot | team, ultra | in progress |
+
+## Suggested next (business first, life second)
+
+Suggestions from me, not from the spec. Popular apps are a reference only; we do not depend on Composio. Auth and
+endpoints marked "confirm" must be checked against the vendor's docs before building. Where a Google or Microsoft
+client already exists, the plugin reuses it.
+
+| Plugin | Area | Why | Auth | Plans | Status |
+| --- | --- | --- | --- | --- | --- |
+| Stripe | Business | Invoices, payments, subscriptions | API key or OAuth (confirm) | all | suggested |
+| HubSpot | Business | Contacts, deals, pipeline | oauth2 | all | suggested |
+| Notion | Business | Pages and databases for records and notes | oauth2 | all | suggested |
+| Google Sheets | Business | Read and write reports | oauth2 (Google client, reuse) | all | suggested |
+| Trello | Business | Boards and cards for jobs and tasks | API key and token (confirm) | all | suggested |
+| Shopify | Business | Orders, products, stock for retail | oauth2 | pro, team, ultra (confirm) | suggested |
+| DocuSign | Business | Send and track contracts for signature | oauth2 | pro, team, ultra (confirm) | suggested |
+| Todoist | Life | Personal tasks and reminders | oauth2 or API token (confirm) | all | suggested |
+| Google Tasks | Life | Tasks in the Google account | oauth2 (Google client, reuse) | all | suggested |
+| Microsoft To Do | Life | Tasks in the Microsoft account | oauth2 (Microsoft client, reuse) | all | suggested |
+| Spotify | Life | Playlists and what is playing | oauth2 | all | suggested |
+| Google Photos | Life | Find and share photos | oauth2 (Google client, reuse) | all | suggested |
+| Dropbox | Life | Files and folders | oauth2 | all | suggested |
+| Calendly | Life | Share availability, see bookings | oauth2 | all | suggested |
+| Splitwise | Life | Shared household expenses | oauth2 (confirm) | all | suggested |
