@@ -1,0 +1,5 @@
+# Gmail: manual steps
+
+1. In the Google Cloud project used for Drive, enable the Gmail API.
+2. Add the Gmail scopes to the OAuth consent screen: `https://www.googleapis.com/auth/gmail.readonly` and `https://www.googleapis.com/auth/gmail.send`. These are restricted scopes and need Google verification before production use.
+3. Use the same OAuth client as Google Drive. `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` must already be in occultation `production.env` (see `plugins/google_drive/MANUAL.md`).

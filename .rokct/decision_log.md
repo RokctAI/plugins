@@ -78,6 +78,29 @@ POTENTIAL.md.
 - The Google Drive upload uses a hand-built multipart body. Confirm it against
   the live API.
 
+## 2026-12-09 â€” Sage moved from core (draft, paired with core PR #1874)
+
+- Source: `core/pulsar/pulsar/connectors_sage.py` and its test. Moved verbatim to
+  `plugins/sage/pulsar/cmds.py`. Commands and behaviour are unchanged.
+- Core PR #1874 (draft) deletes the old module and test, and extends
+  `sdk_cmds_v16.cmd_files` to scan `PULSAR_PLUGINS_ROOT/plugins/<id>/pulsar/` for
+  `cmds.json` / `cmds.py`. This reuses the existing loader instead of a second one.
+  Without that env var, Sage stops working. Set it on every Pulsar deployment before
+  merging core.
+- `PULSAR_SDK_ROOT` cannot serve this repo: its layout is `plugins/plugins/<id>/pulsar`,
+  which does not match `<root>/<repo>/<sdk>/pulsar/`.
+- Plugin Pulsar modules are named `pulsar/cmds.py` on every plugin, to match the loader.
+- The Sage Pulsar module still imports `_mailbox_owner` and `_stick_requester` from
+  `pulsar.connectors_email`. Email is not yet moved, so that dependency stays.
+- The plugin guide's `connect(user_fields)` / `status(connection)` contract does not
+  match Sage. Sage is a set of registered cmds with its own password store. The move
+  keeps Sage's shape.
+- Sage has no Stick tools in the existing code. The seven tools in
+  `sticks/index.ts` are new. They call `ctx.pulsar.call(cmd, args)`, which is an
+  assumed interface of the Sticks engine. Not verified against the engine.
+- Pulsar tests run only when `PULSAR_CORE` is set (CI sets it). Locally they skip.
+  Core's Pulsar imports need packages beyond `requirements.txt` (e.g. `pulsar_map`),
+  so they were not run locally.
 ## 2026-12-09 â€” GitHub plugin excluded
 
 The GitHub plugin is not moved into this repo. It stays in sticks-server.
@@ -88,3 +111,29 @@ POTENTIAL.md marks it `excluded`. Remaining moves: Email, Xero, Gmail, Google Ca
 Each plugin has a `MANUAL.md` listing only the steps a person must do by hand (app
 registrations, keys to add to `production.env`). Setup notes were removed as too
 broad. The Pulsar registration gap is recorded in the guide, not per plugin.
+
+## 2026-12-10 — Email moved from core (draft, paired with core PR #1875)
+
+- Source: core/pulsar/pulsar/connectors_email.py and its test. Moved to
+  plugins/email/pulsar/cmds.py (copy, then wired to the shared rules).
+- The two shared rules Sage also needs (stick_requester, mailbox_owner) moved to
+  core pulsar/connector_access.py, so no plugin imports another. Sage now imports from
+  connector_access, not from connectors_email.
+- Core PR #1875 (draft, stacked on #1874) deletes the old module, its test and the
+  http_api.py import. Email loads only with PULSAR_PLUGINS_ROOT set.
+- Not moved: the Sticks side in sticks-server (overlay/apps/sticks-engine/src/email-plugin.ts).
+  The engine import path for plugin Sticks tools is not defined, so it stays there.
+- gent/agent/pulsar/cmds.py has its own copy of the same helpers and email code. Out of
+  scope here; it needs its own decision.
+
+## 2026-12-10 — Gmail and Google Calendar built as new plugins
+
+- Gmail is a separate plugin (plugins/gmail), not part of Email. Email is any IMAP/SMTP mailbox
+  with an app password; Gmail is the Google account connection (OAuth, Gmail scopes). An earlier note here said
+  Gmail folds into Email. That was wrong.
+- Google Calendar (plugins/google_calendar) has no existing source. It is built new on the same Google OAuth
+  client as Drive.
+- Both use pulsar/cmds.py with connect/status/refresh (same shape as Drive), Sticks tools that call Google
+  APIs with ctx.connection.access_token, stub-free unit tests with mocked HTTP, and MANUAL.md steps.
+- Not verified against Google's live APIs. Gmail and Calendar scopes are restricted or sensitive and need Google
+  verification before production use.

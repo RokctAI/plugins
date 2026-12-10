@@ -1,0 +1,580 @@
+# Copyright (c) 2026 ROKCT INTELLIGENCE (PTY) LTD
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, version 3.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+"""Email connector, shared by ERP and Sticks (Ray, 2026-12-07): "setups for things like emails need to be plugins
+that even those not using ai can connect and its connected in both sides ... this way we curate for both sides".
+
+It lives in core Pulsar, not in the Sticks SDK, so an ERP-only tenant (no AI plan) can connect a mailbox, and the
+same connection keeps working when they add Sticks, or go hands-on after their credits run out. Moved here from
+agent/pulsar/cmds.py. The password-store key is unchanged ("Sticks Email Account"), so mailboxes connected before
+the move stay connected. Path: api.connectors.email.* (the old api.sticks.email.* name was dropped 2026-12-07).
+
+Original notes:
+Email connector for people without Gmail (Ray, 28 Nov 2026): any mailbox over IMAP (read) and SMTP (send).
+
+Ray's rules:
+- One setup: the user types email and password once; IMAP and SMTP servers are found from the address
+  (known providers, then imap./smtp./mail. of the domain). Server fields are a fallback only.
+- No inbox in the platform and no watching of incoming mail. Nothing here polls or stores messages: a Stick
+  reads the mailbox only when asked (search / read), live, and keeps nothing.
+- Sticks never see the password. It is stored encrypted in the Pulsar password store (fx.set_password) and is
+  never returned by any cmd.
+- Sending is a write: the Sticks plugin over these cmds marks send as a write, so the Approve/Decline ask card
+  shows before anything leaves.
+
+IMAP over POP3: POP3 only downloads, cannot search on the server, has no folders and cannot send. IMAP + SMTP
+covers reading in place and sending with the same login.
+"""
+
+import email
+import email.header
+import email.utils
+import imaplib
+import ipaddress
+import os
+import json
+import re
+import smtplib
+import socket
+import ssl
+from email.message import EmailMessage
+
+from pulsar import sdk_fx_v16 as fx
+from pulsar import connector_access
+
+STORE = "Sticks Email Account"  # password-store key only; no doctype, no rows of mail
+TIMEOUT = 20
+MAX_LIMIT = 25
+BODY_CHARS = 20000
+
+# Known providers: domain -> (imap host, imap port, smtp host, smtp port). Port 465 = SSL, 587 = STARTTLS.
+PROVIDERS = {
+    "outlook.com": ("outlook.office365.com", 993, "smtp.office365.com", 587),
+    "hotmail.com": ("outlook.office365.com", 993, "smtp.office365.com", 587),
+    "live.com": ("outlook.office365.com", 993, "smtp.office365.com", 587),
+    "msn.com": ("outlook.office365.com", 993, "smtp.office365.com", 587),
+    "yahoo.com": ("imap.mail.yahoo.com", 993, "smtp.mail.yahoo.com", 465),
+    "ymail.com": ("imap.mail.yahoo.com", 993, "smtp.mail.yahoo.com", 465),
+    "icloud.com": ("imap.mail.me.com", 993, "smtp.mail.me.com", 587),
+    "me.com": ("imap.mail.me.com", 993, "smtp.mail.me.com", 587),
+    "aol.com": ("imap.aol.com", 993, "smtp.aol.com", 465),
+    "zoho.com": ("imap.zoho.com", 993, "smtp.zoho.com", 465),
+    "gmx.com": ("imap.gmx.com", 993, "mail.gmx.com", 587),
+    "mail.com": ("imap.mail.com", 993, "smtp.mail.com", 587),
+    "webmail.co.za": ("imap.webmail.co.za", 993, "smtp.webmail.co.za", 465),
+    "mweb.co.za": ("imap.mweb.co.za", 993, "smtp.mweb.co.za", 465),
+    "gmail.com": ("imap.gmail.com", 993, "smtp.gmail.com", 465),
+}
+
+EMAIL_RE = re.compile(r"^[^@\s]+@([^@\s]+\.[^@\s]+)$")
+
+
+class EmailError(Exception):
+    """A friendly, user-safe line; detail goes to the log."""
+
+
+# -- server discovery and connections ----------------------------------------------------------------------
+
+def candidates(address, imap_host=None, imap_port=None, smtp_host=None, smtp_port=None):
+    """Server settings to try, best first. Manual fields win; then the known provider; then common names."""
+    m = EMAIL_RE.match((address or "").strip())
+    if not m:
+        raise EmailError("That email address does not look right.")
+    domain = m.group(1).lower()
+    if imap_host and smtp_host:
+        ports = [int(smtp_port)] if smtp_port else [465, 587]
+        return [(imap_host, int(imap_port or 993), smtp_host, p) for p in ports]
+    out = []
+    if domain in PROVIDERS:
+        out.append(PROVIDERS[domain])
+    for i, s in (("imap", "smtp"), ("mail", "mail"), ("", "")):
+        for sp in (465, 587):
+            out.append((imap_host or ("%s.%s" % (i, domain) if i else domain), int(imap_port or 993),
+                        smtp_host or ("%s.%s" % (s, domain) if s else domain), int(smtp_port or sp)))
+    seen, uniq = set(), []
+    for c in out:
+        if c not in seen:
+            seen.add(c)
+            uniq.append(c)
+    return uniq
+
+
+IMAP_PORTS = (993,)
+SMTP_PORTS = (465, 587)
+
+
+def check_host(host, port, allowed):
+    """Refuses ports other than the mail ones and any host that resolves to a non-public address (no reaching
+    the platform's own network). Called before any socket to the mailbox is opened."""
+    if int(port) not in allowed:
+        raise EmailError("Please use the mail ports (IMAP 993, SMTP 465 or 587).")
+    try:
+        infos = socket.getaddrinfo(host, int(port), proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError):
+        raise OSError("unknown host")
+    for info in infos:
+        if not ipaddress.ip_address(info[4][0].split("%")[0]).is_global:
+            raise EmailError("That mail server address is not allowed.")
+
+
+def _imap(cfg, password):
+    check_host(cfg["imap_host"], cfg["imap_port"], IMAP_PORTS)
+    conn = imaplib.IMAP4_SSL(cfg["imap_host"], cfg["imap_port"], ssl_context=ssl.create_default_context(),
+                             timeout=TIMEOUT)
+    conn.login(cfg["email"], password)
+    return conn
+
+
+def _smtp(cfg, password):
+    check_host(cfg["smtp_host"], cfg["smtp_port"], SMTP_PORTS)
+    ctx = ssl.create_default_context()
+    if int(cfg["smtp_port"]) == 465:
+        conn = smtplib.SMTP_SSL(cfg["smtp_host"], cfg["smtp_port"], context=ctx, timeout=TIMEOUT)
+    else:
+        conn = smtplib.SMTP(cfg["smtp_host"], cfg["smtp_port"], timeout=TIMEOUT)
+        conn.starttls(context=ctx)
+    conn.login(cfg["email"], password)
+    return conn
+
+
+def _user():
+    """The signed-in person. A Stick may not connect or disconnect a mailbox: only the person, on their screen."""
+    user = fx.session.user
+    if not user or user == "Guest":
+        raise EmailError("Please sign in first.")
+    if _stick_requester(user) is not None:
+        raise EmailError("Only you can connect or disconnect your mailbox.")
+    return user
+
+
+def _stick_requester(user):
+    """Shared rule, see pulsar.connector_access.stick_requester."""
+    return connector_access.stick_requester(user)
+
+
+def _mailbox_owner():
+    """Shared rule, see pulsar.connector_access.mailbox_owner."""
+    return connector_access.mailbox_owner(EmailError)
+
+
+def _load(user):
+    raw = fx.get_password(STORE, user, "config", raise_exception=False)
+    password = fx.get_password(STORE, user, "password", raise_exception=False)
+    if not raw or not password:
+        return None, None
+    return json.loads(raw), password
+
+
+def _friendly(fn):
+    """Wraps a cmd: user-safe lines out, detail to the log; never echoes the password."""
+    def run(*a, **kw):
+        try:
+            return fn(*a, **kw)
+        except EmailError as e:
+            return {"status": "error", "message": str(e)}
+        except (imaplib.IMAP4.error, smtplib.SMTPAuthenticationError):
+            return {"status": "error", "message": "The mailbox did not accept the login."}
+        except Exception:
+            fx.log_error("email connector", fx.get_traceback())
+            return {"status": "error", "message": "We could not reach the mailbox. Please try again."}
+    run.__name__ = fn.__name__
+    run.__wrapped__ = fn
+    return run
+
+
+# -- cmds -----------------------------------------------------------------------------------------------------
+
+@_friendly
+def connect(email_address, password, imap_host=None, imap_port=None, smtp_host=None, smtp_port=None):
+    """One setup: finds the servers, checks that both reading and sending log in, then stores the account."""
+    user = _user()
+    if not password:
+        raise EmailError("Please type the mailbox password.")
+    address = email_address.strip()
+    imap_ok = None
+    for ih, ip, sh, sp in candidates(address, imap_host, imap_port, smtp_host, smtp_port):
+        cfg = {"email": address, "imap_host": ih, "imap_port": ip, "smtp_host": sh, "smtp_port": sp}
+        if imap_ok is None or (imap_ok["imap_host"], imap_ok["imap_port"]) != (ih, ip):
+            try:
+                _imap(cfg, password).logout()
+                imap_ok = cfg
+            except EmailError:
+                raise
+            except imaplib.IMAP4.error:
+                raise EmailError("The mailbox did not accept the login. Some providers need an app password.")
+            except Exception:
+                continue
+        cfg.update(imap_host=imap_ok["imap_host"], imap_port=imap_ok["imap_port"])
+        try:
+            _smtp(cfg, password).quit()
+        except EmailError:
+            raise
+        except smtplib.SMTPAuthenticationError:
+            raise EmailError("Reading works but sending was refused. Some providers need an app password.")
+        except Exception:
+            continue
+        fx.set_password(STORE, user, "password", password)
+        fx.set_password(STORE, user, "config", json.dumps(cfg))
+        fx.db.commit()
+        return {"status": "connected", "email": address, "imap_host": cfg["imap_host"],
+                "smtp_host": cfg["smtp_host"]}
+    return {"status": "needs_servers",
+            "message": "We could not find this mailbox's servers. Please add them below."}
+
+
+@_friendly
+def status():
+    cfg, _ = _load(_mailbox_owner())
+    if not cfg:
+        return {"status": "not_connected"}
+    return {"status": "connected", "email": cfg["email"], "imap_host": cfg["imap_host"],
+            "smtp_host": cfg["smtp_host"]}
+
+
+@_friendly
+def disconnect():
+    user = _user()
+    fx.set_password(STORE, user, "password", "")
+    fx.set_password(STORE, user, "config", "")
+    fx.db.commit()
+    return {"status": "not_connected"}
+
+
+def _decode(value):
+    parts = []
+    for text, enc in email.header.decode_header(value or ""):
+        parts.append(text.decode(enc or "utf-8", "replace") if isinstance(text, bytes) else text)
+    return "".join(parts)
+
+
+def _need():
+    cfg, password = _load(_mailbox_owner())
+    if not cfg:
+        raise EmailError("No mailbox is connected yet.")
+    return cfg, password
+
+
+def _imap_quote(text):
+    return '"%s"' % str(text).replace("\\", "\\\\").replace('"', '\\"')
+
+
+@_friendly
+def search(query=None, folder="INBOX", limit=10, unread_only=0):
+    """Newest matching messages, headers only. Live on the server; nothing is kept."""
+    cfg, password = _need()
+    limit = max(1, min(int(limit or 10), MAX_LIMIT))
+    conn = _imap(cfg, password)
+    try:
+        conn.select(_imap_quote(folder or "INBOX"), readonly=True)
+        typ, data = run_search(conn, query, unread_only)
+        uids = (data[0] or b"").split()[-limit:][::-1]
+        rows = []
+        for uid in uids:
+            typ, msg = conn.uid("FETCH", uid, "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)])")
+            head = next((p[1] for p in msg if isinstance(p, tuple)), b"")
+            h = email.message_from_bytes(head)
+            flags = b" ".join(p[0] for p in msg if isinstance(p, tuple))
+            rows.append({"uid": uid.decode(), "from": _decode(h.get("From")), "to": _decode(h.get("To")),
+                         "subject": _decode(h.get("Subject")), "date": h.get("Date"),
+                         "unread": b"\\Seen" not in flags})
+        return {"status": "ok", "folder": folder, "messages": rows}
+    finally:
+        conn.logout()
+
+
+def run_search(conn, query, unread_only=0):
+    """UID SEARCH; a query goes as a UTF-8 literal so names like "Ruan" with accents work."""
+    crit = ["UNSEEN"] if int(unread_only or 0) else ["ALL"]
+    if not query:
+        return conn.uid("SEARCH", *crit)
+    conn.literal = str(query).encode("utf-8")
+    return conn.uid("SEARCH", "CHARSET", "UTF-8", *crit, "TEXT")
+
+
+def _text_body(msg):
+    if msg.is_multipart():
+        for part in msg.walk():
+            if part.get_content_type() == "text/plain" and not part.get_filename():
+                return part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace")
+        for part in msg.walk():
+            if part.get_content_type() == "text/html":
+                html = part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace")
+                return re.sub(r"<[^>]+>", " ", html)
+        return ""
+    raw = msg.get_payload(decode=True) or b""
+    return raw.decode(msg.get_content_charset() or "utf-8", "replace")
+
+
+@_friendly
+def read(uid, folder="INBOX"):
+    """One message: headers, plain text and attachment names. Read-only: it stays unread on the server."""
+    cfg, password = _need()
+    conn = _imap(cfg, password)
+    try:
+        conn.select(_imap_quote(folder or "INBOX"), readonly=True)
+        typ, data = conn.uid("FETCH", str(uid).encode(), "(BODY.PEEK[])")
+        raw = next((p[1] for p in data if isinstance(p, tuple)), None)
+        if raw is None:
+            raise EmailError("That message was not found.")
+        msg = email.message_from_bytes(raw)
+        files = [_decode(p.get_filename()) for p in msg.walk() if p.get_filename()]
+        return {"status": "ok", "uid": str(uid), "from": _decode(msg.get("From")), "to": _decode(msg.get("To")),
+                "cc": _decode(msg.get("Cc")), "subject": _decode(msg.get("Subject")), "date": msg.get("Date"),
+                "message_id": msg.get("Message-ID"), "body": _text_body(msg)[:BODY_CHARS], "attachments": files}
+    finally:
+        conn.logout()
+
+
+MAX_ATTACHMENTS = 10
+MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+
+
+def add_attachments(msg, attachments):
+    """Attaches files the engine read from the Stick's computer: [{"name", "data" (base64)}], 10 files, 20 MB.
+    Ray 2026-12-07: quotes, invoices and tender bid packs need attachments; their absence was a bug."""
+    import base64
+    import binascii
+    import mimetypes
+    if not attachments:
+        return
+    if isinstance(attachments, str):
+        attachments = json.loads(attachments)
+    if not isinstance(attachments, list) or len(attachments) > MAX_ATTACHMENTS:
+        raise EmailError(f"Attach at most {MAX_ATTACHMENTS} files.")
+    total = 0
+    for a in attachments:
+        name = os.path.basename(str((a or {}).get("name") or "")).strip() or "file"
+        try:
+            data = base64.b64decode((a or {}).get("data") or "", validate=True)
+        except (binascii.Error, ValueError):
+            raise EmailError(f"Could not read the attachment {name}.")
+        total += len(data)
+        if total > MAX_ATTACHMENT_BYTES:
+            raise EmailError("Attachments are over 20 MB in all.")
+        kind = (mimetypes.guess_type(name)[0] or "application/octet-stream").split("/", 1)
+        msg.add_attachment(data, maintype=kind[0], subtype=kind[1], filename=name)
+
+
+def build_message(sender, to, subject, body, cc=None, in_reply_to=None):
+    msg = EmailMessage()
+    msg["From"] = sender
+    msg["To"] = to
+    if cc:
+        msg["Cc"] = cc
+    msg["Subject"] = subject or ""
+    msg["Date"] = email.utils.formatdate(localtime=True)
+    msg["Message-ID"] = email.utils.make_msgid(domain=sender.split("@")[-1])
+    if in_reply_to:
+        msg["In-Reply-To"] = in_reply_to
+        msg["References"] = in_reply_to
+    msg.set_content(body or "")
+    return msg
+
+
+@_friendly
+def send(to, subject, body, cc=None, in_reply_to=None, attachments=None):
+    """Sends one email from the connected mailbox. A write: the Stick asks the owner (Approve/Decline) first.
+    This is the person's own mailbox: tenders by email go only this way, never from our platform email (Ray 2026-12-07)."""
+    cfg, password = _need()
+    if not to or not all(EMAIL_RE.match(a.strip()) for a in re.split(r"[,;]", to) if a.strip()):
+        raise EmailError("Please check the recipient address.")
+    msg = build_message(cfg["email"], to, subject, body, cc, in_reply_to)
+    add_attachments(msg, attachments)
+    conn = _smtp(cfg, password)
+    try:
+        conn.send_message(msg)
+    finally:
+        conn.quit()
+    return {"status": "sent", "to": to, "subject": subject,
+            "attachments": [p.get_filename() for p in msg.iter_attachments()]}
+
+
+import inspect as _inspect  # noqa: E402
+_R = _inspect.Parameter.empty
+
+# -- skills on request (Ray 28 Nov: bulk unsubscribe, reply in my style, tidy my inbox) ----------------------
+
+MAX_SCAN = 200
+UNSUB_TIMEOUT = 15
+
+
+@_friendly
+def folders():
+    """The mailbox's folders, so a Stick finds Sent (for "reply in my style") and Archive (for "tidy")."""
+    cfg, password = _need()
+    conn = _imap(cfg, password)
+    try:
+        typ, data = conn.list()
+        out = []
+        for line in data or []:
+            text = line.decode("utf-8", "replace") if isinstance(line, bytes) else str(line)
+            m = re.match(r'\((?P<flags>[^)]*)\) "?[^ "]*"? (?P<name>.+)$', text)
+            if m:
+                out.append({"name": m.group("name").strip().strip('"'), "flags": m.group("flags").split()})
+        return {"status": "ok", "folders": out}
+    finally:
+        conn.logout()
+
+
+def parse_unsubscribe(header, post_header=None):
+    """List-Unsubscribe header -> {"mailto": addr or None, "https": url or None, "one_click": bool}."""
+    found = re.findall(r"<([^>]+)>", header or "")
+    mailto = next((u[7:].split("?")[0] for u in found if u.lower().startswith("mailto:")), None)
+    https = next((u for u in found if u.lower().startswith("https://")), None)
+    one_click = bool(https and post_header and "one-click" in post_header.lower())
+    return {"mailto": mailto, "https": https, "one_click": one_click}
+
+
+@_friendly
+def senders(folder="INBOX", limit=100):
+    """Who writes most in the newest `limit` emails, and which of them offer an unsubscribe. Headers only."""
+    cfg, password = _need()
+    limit = max(1, min(int(limit or 100), MAX_SCAN))
+    conn = _imap(cfg, password)
+    try:
+        conn.select(_imap_quote(folder or "INBOX"), readonly=True)
+        typ, data = conn.uid("SEARCH", "ALL")
+        uids = (data[0] or b"").split()[-limit:]
+        by = {}
+        if uids:
+            typ, msg = conn.uid("FETCH", b",".join(uids),
+                                "(BODY.PEEK[HEADER.FIELDS (FROM LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST)])")
+            for part in msg:
+                if not isinstance(part, tuple):
+                    continue
+                uid = re.search(rb"UID (\d+)", part[0])
+                h = email.message_from_bytes(part[1])
+                name, addr = email.utils.parseaddr(_decode(h.get("From")))
+                addr = addr.lower()
+                row = by.setdefault(addr, {"sender": addr, "name": name, "count": 0, "uids": [], "unsubscribe": None})
+                row["count"] += 1
+                if uid:
+                    row["uids"].append(uid.group(1).decode())
+                if h.get("List-Unsubscribe") and not row["unsubscribe"]:
+                    row["unsubscribe"] = parse_unsubscribe(h.get("List-Unsubscribe"), h.get("List-Unsubscribe-Post"))
+        rows = sorted(by.values(), key=lambda r: -r["count"])
+        for r in rows:
+            r["uids"] = r["uids"][-50:]
+        return {"status": "ok", "folder": folder, "scanned": len(uids), "senders": rows[:40]}
+    finally:
+        conn.logout()
+
+
+def _https_post_one_click(url):
+    """RFC 8058 one-click unsubscribe: POST List-Unsubscribe=One-Click to a public https address only."""
+    import urllib.parse
+    import urllib.request
+    u = urllib.parse.urlparse(url)
+    if u.scheme != "https" or not u.hostname:
+        raise EmailError("That unsubscribe link is not safe to use.")
+    check_host(u.hostname, u.port or 443, (443,))
+    req = urllib.request.Request(url, data=b"List-Unsubscribe=One-Click", method="POST",
+                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    opener = urllib.request.build_opener(_NoRedirect)
+    with opener.open(req, timeout=UNSUB_TIMEOUT) as r:
+        return r.status
+
+
+@_friendly
+def unsubscribe(uid, folder="INBOX"):
+    """Unsubscribes from the list one email came from. A write: the Stick asks the owner first.
+    One-click https (RFC 8058) or a mailto unsubscribe email; a plain web link is returned for the person to open."""
+    cfg, password = _need()
+    conn = _imap(cfg, password)
+    try:
+        conn.select(_imap_quote(folder or "INBOX"), readonly=True)
+        typ, data = conn.uid("FETCH", str(uid).encode(),
+                             "(BODY.PEEK[HEADER.FIELDS (FROM LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST)])")
+        raw = next((p[1] for p in data if isinstance(p, tuple)), None)
+    finally:
+        conn.logout()
+    if raw is None:
+        raise EmailError("That message was not found.")
+    h = email.message_from_bytes(raw)
+    sender = email.utils.parseaddr(_decode(h.get("From")))[1]
+    u = parse_unsubscribe(h.get("List-Unsubscribe"), h.get("List-Unsubscribe-Post"))
+    if u["one_click"]:
+        _https_post_one_click(u["https"])
+        return {"status": "unsubscribed", "sender": sender, "how": "one_click"}
+    if u["mailto"] and EMAIL_RE.match(u["mailto"]):
+        msg = build_message(cfg["email"], u["mailto"], "unsubscribe", "unsubscribe")
+        c = _smtp(cfg, password)
+        try:
+            c.send_message(msg)
+        finally:
+            c.quit()
+        return {"status": "unsubscribed", "sender": sender, "how": "email"}
+    if u["https"]:
+        return {"status": "open_link", "sender": sender, "link": u["https"],
+                "message": "This sender only offers a web page. Open the link to finish."}
+    return {"status": "error", "message": "This sender gives no unsubscribe option."}
+
+
+@_friendly
+def move(uids, to_folder, folder="INBOX"):
+    """Moves emails (a list of uids, at most 200) to another folder, e.g. Archive. A write: asks first.
+    Nothing is ever deleted."""
+    cfg, password = _need()
+    if isinstance(uids, str):
+        uids = [x for x in re.split(r"[,\s]+", uids) if x]
+    uids = [str(u) for u in (uids or []) if re.fullmatch(r"\d+", str(u))][:MAX_SCAN]
+    if not uids or not to_folder:
+        raise EmailError("Say which emails and which folder.")
+    conn = _imap(cfg, password)
+    try:
+        conn.select(_imap_quote(folder or "INBOX"))
+        ids = ",".join(uids).encode()
+        try:
+            typ, _ = conn.uid("MOVE", ids, _imap_quote(to_folder))
+        except imaplib.IMAP4.error:  # imaplib raises on a BAD reply
+            typ = "NO"
+        if typ != "OK":  # a server without MOVE: copy only; the originals stay (nothing is ever deleted)
+            typ, _ = conn.uid("COPY", ids, _imap_quote(to_folder))
+            if typ != "OK":
+                raise EmailError("That folder was not found.")
+            return {"status": "copied", "count": len(uids), "to": to_folder,
+                    "message": "This mailbox cannot move mail, so copies were made and the originals kept."}
+        return {"status": "moved", "count": len(uids), "to": to_folder}
+    finally:
+        conn.logout()
+
+
+_EMAIL_CMDS = [
+    ("connect", connect, [("email_address", _R), ("password", _R), ("imap_host", None),
+                          ("imap_port", None), ("smtp_host", None), ("smtp_port", None)], ("POST",)),
+    ("status", status, [], None),
+    ("disconnect", disconnect, [], ("POST",)),
+    ("search", search, [("query", None), ("folder", "INBOX"), ("limit", 10), ("unread_only", 0)], None),
+    ("read", read, [("uid", _R), ("folder", "INBOX")], None),
+    ("folders", folders, [], None),
+    ("senders", senders, [("folder", "INBOX"), ("limit", 100)], None),
+    ("unsubscribe", unsubscribe, [("uid", _R), ("folder", "INBOX")], ("POST",)),
+    ("move", move, [("uids", _R), ("to_folder", _R), ("folder", "INBOX")], ("POST",)),
+    ("send", send, [("to", _R), ("subject", _R), ("body", _R), ("cc", None),
+                    ("in_reply_to", None), ("attachments", None)], ("POST",)),
+]
+
+PREFIXES = ("api.connectors.email.",)
+
+_CMDS = [(prefix + name, fn, params, methods) for prefix in PREFIXES for name, fn, params, methods in _EMAIL_CMDS]
+
+# Imported last: importing sdk_cmds_v16 loads every SDK cmds.py, and agent's imports names from this module.
+from pulsar import sdk_cmds_v16 as sc  # noqa: E402
+
+for _path, _fn, _params, _methods in _CMDS:
+    sc.fn(_path, _params, _fn, guest=False, methods=_methods or ("GET", "POST"))

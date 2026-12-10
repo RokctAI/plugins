@@ -1,0 +1,16 @@
+{
+  "id": "gmail",
+  "name": "Gmail",
+  "summary": "Search, read and send Gmail through the person's Google account.",
+  "icon": "icon.svg",
+  "category": "email",
+  "plans": ["all"],
+  "sides": {
+    "pulsar": {"module": "pulsar/cmds.py"},
+    "sticks": {"entry": "sticks/index.ts", "tools": ["gmail_search", "gmail_read", "gmail_send"]}
+  },
+  "auth": "oauth2",
+  "platform_keys": ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
+  "user_fields": [],
+  "writes_need_approval": true
+}
