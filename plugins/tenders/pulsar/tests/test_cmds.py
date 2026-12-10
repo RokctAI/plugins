@@ -139,10 +139,14 @@ class Tenders(unittest.TestCase):
         self.assertEqual(m.tender_submitted("a", "REF2")["status"], "already")
         self.assertEqual(json.loads(FX.db.defaults["sticks_tender_answers"]), {"a": "accept"})
 
-    def test_feed_not_set_up(self):
+    def test_feed_defaults_to_public_registry(self):
         FX.conf.clear()
-        m.tender_prefs_set()
-        self.assertEqual(m.tender_matches()["message"], "The tender list is not set up yet.")
+        seen = []
+        FX.requests = types.SimpleNamespace(get=lambda url, timeout: seen.append(url) or types.SimpleNamespace(
+            raise_for_status=lambda: None, json=lambda: ITEMS))
+        got = m.tender_prefs_get()
+        self.assertEqual(seen, [m.FEED_URL % "tender"])
+        self.assertIn("Construction", got["choices"]["categories"])
 
 
 if __name__ == "__main__":

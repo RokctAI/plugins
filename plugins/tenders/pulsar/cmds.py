@@ -162,10 +162,13 @@ def _today():
     return str(fx.nowdate())[:10]
 
 
+# The public registry the usesticks.com/funding pages read (Ray 2026-12-08). Site config may point elsewhere;
+# without it the sheet still offers every category instead of only the provinces the app knows (Ray 2026-12-09).
+FEED_URL = "https://raw.githubusercontent.com/RokctAI/opportunities/main/published/api/%ss.json"
+
+
 def _feed(kind):
-    url = fx.conf.get("opportunities_%ss_url" % kind)
-    if not url:
-        raise TenderError("The %s list is not set up yet." % kind)
+    url = fx.conf.get("opportunities_%ss_url" % kind) or FEED_URL % kind
     r = fx.requests.get(url, timeout=TIMEOUT)
     r.raise_for_status()
     return r.json()
