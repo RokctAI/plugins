@@ -1,0 +1,16 @@
+{
+  "id": "quickbooks",
+  "name": "QuickBooks Online",
+  "summary": "Read and create customers and invoices in QuickBooks Online.",
+  "icon": "icon.svg",
+  "category": "accounting",
+  "plans": ["all"],
+  "sides": {
+    "pulsar": {"module": "pulsar/cmds.py"},
+    "sticks": {"entry": "sticks/index.ts", "tools": ["qbo_list_invoices", "qbo_get_invoice", "qbo_list_customers", "qbo_create_customer", "qbo_create_invoice"]}
+  },
+  "auth": "oauth2",
+  "platform_keys": ["QBO_CLIENT_ID", "QBO_CLIENT_SECRET"],
+  "user_fields": [],
+  "writes_need_approval": true
+}

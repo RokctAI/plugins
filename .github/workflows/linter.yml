@@ -1,0 +1,17 @@
+name: Code Quality
+permissions: write-all
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+jobs:
+  lint:
+    uses: RokctAI/shared-workflows/.github/workflows/universal-linter.yml@8ae7e2483b5667a3a344dc0c8f3603c96fb3bea2 # shared-workflows main @ 2026-12-09
+    with:
+      copyright-text: "Rokct Intelligence (pty) Ltd."
+    secrets: inherit

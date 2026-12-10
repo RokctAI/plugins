@@ -1,0 +1,16 @@
+{
+  "id": "whatsapp",
+  "name": "WhatsApp",
+  "summary": "Send WhatsApp messages from the shared hub number.",
+  "icon": "icon.svg",
+  "category": "messaging",
+  "plans": ["all"],
+  "sides": {
+    "pulsar": {"module": "pulsar/cmds.py"},
+    "sticks": {"entry": "sticks/index.ts", "tools": ["whatsapp_send_text", "whatsapp_send_template"]}
+  },
+  "auth": "api_key",
+  "platform_keys": ["WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"],
+  "user_fields": [],
+  "writes_need_approval": true
+}

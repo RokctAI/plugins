@@ -56,8 +56,18 @@ Frappe is frozen and never gets plugin code.
 pip install jsonschema && python3 scripts/check.py
 ```
 
-CI runs the same check. Add unit tests beside your code (`pulsar/test_*.py`,
-`sticks/*.test.ts`) and mock the outside service; tests never call it for real.
+CI runs the same check. Add unit tests (`pulsar/tests/test_*.py` with an empty
+`pulsar/tests/__init__.py`, and `sticks/*.test.ts`) and mock the outside service;
+tests never call it for real. CI runs both test suites through
+`RokctAI/shared-workflows` (`universal-pulsar-ci.yml` and `universal-node-ci.yml`),
+so the folder names above must match.
+
+Run locally:
+
+```bash
+python -m unittest discover -s plugins/<id>/pulsar/tests -t plugins/<id>/pulsar
+npm install && npm test
+```
 
 ## 7. Rules
 
