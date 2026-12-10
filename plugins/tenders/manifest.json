@@ -1,0 +1,15 @@
+{
+  "id": "tenders",
+  "name": "Tenders and grants",
+  "summary": "Public tenders and grants that fit what the owner picked, raised as Approve or Decline asks.",
+  "icon": "icon.svg",
+  "category": "other",
+  "plans": ["all"],
+  "sides": {
+    "pulsar": {"module": "pulsar/cmds.py"}
+  },
+  "auth": "none",
+  "platform_keys": [],
+  "user_fields": [],
+  "writes_need_approval": true
+}
