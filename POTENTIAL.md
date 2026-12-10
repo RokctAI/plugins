@@ -15,8 +15,8 @@ Status: `idea` · `in progress` · `done`
 | Sage (SA) | core `pulsar/connectors_sage.py` (core #1869) | api_key: our `SAGE_ZA_API_KEY` + user's Sage login + companyid | all | idea | Move code; write Stick tools over the cmds; partner key from Sage SA still pending |
 | GitHub | sticks-server `github-app.ts`, patch 0031/0033 (#178, #193) | github_app (App in SticksPlatforms org; keys `STICKS_GITHUB_APP_*`) | all | excluded | Not moving. Stays in sticks-server (decision 2026-12-09). |
 | Xero | engine `connections/*` | oauth2 | all | idea | Move sign-in to the shared Pulsar connection; Stick tools |
-| Gmail | engine `connections/*` | oauth2 (Google) | all | idea | Same as Xero; may fold into Email as a provider |
-| Google Calendar | engine `connections/*` | oauth2 (Google) | all | idea | Shared calendar connector does not exist yet in core; build it here |
+| Gmail | engine `connections/*` | oauth2 (Google) | all | in progress | Same as Xero; may fold into Email as a provider |
+| Google Calendar | engine `connections/*` | oauth2 (Google) | all | in progress | Shared calendar connector does not exist yet in core; build it here |
 
 ## New ideas
 
