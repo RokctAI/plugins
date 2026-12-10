@@ -53,6 +53,15 @@ The submit flow needs the real portal pages, which Ray has not provided yet.
 Building it now would mean inventing the endpoints. It stays `idea` in
 POTENTIAL.md.
 
+## 2026-12-10 - Tenders plugin (matching) moved in
+
+`plugins/tenders` holds the tender and grant matching cmds, moved unchanged
+from the agent SDK (`agent/pulsar/cmds.py`, deleted there in the paired agent
+PR). Names stay `api.sticks.tenders.*`: the Sticks app and engine call them by
+those names. The Sticks side (`tenders_*` tools and the portal Submit lock)
+stays in the engine, like Email. The eTenders portal submit pages are still
+unbuilt (above).
+
 ## Unverified
 
 - The OAuth token shape passed in `user_fields` is assumed. Confirm with core's
