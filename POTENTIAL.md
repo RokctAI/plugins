@@ -41,7 +41,6 @@ client already exists, the plugin reuses it.
 | Google Sheets | Business | Read and write reports | oauth2 (Google client, reuse) | all | suggested |
 | Shopify | Business | Orders, products, stock for retail | oauth2 | pro, team, ultra (confirm) | suggested |
 | DocuSign | Business | Send and track contracts for signature | oauth2 | pro, team, ultra (confirm) | suggested |
-| Spotify | Life | Playlists and what is playing | oauth2 | all | suggested |
 | Dropbox | Life | Files and folders | oauth2 | all | suggested |
 | Calendly | Life | Share availability, see bookings | oauth2 | all | suggested |
 | Splitwise | Life | Shared household expenses | oauth2 (confirm) | all | suggested |
