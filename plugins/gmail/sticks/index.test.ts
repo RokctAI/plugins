@@ -1,10 +1,11 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { tools } from "./index.ts";
+import { assertPublicHttps, isPublicIp, setHostResolver, tools } from "./index.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
+  setHostResolver(async () => ["93.184.216.34"]);
 });
 
 function mockFetch(body: unknown, status = 200): { url: string; init: RequestInit }[] {
@@ -89,9 +90,11 @@ test("sort refuses when told to do nothing", async () => {
   await assert.rejects(tool("gmail_sort").run({ message_ids: ["a"] }, ctx), /say what to do/);
 });
 
-test("sort is not a write (nothing is lost); unsubscribe is", () => {
-  assert.equal(tool("gmail_sort").write, false);
+test("sort, unsubscribe and undo are writes that need approval", () => {
+  assert.equal(tool("gmail_sort").write, true);
   assert.equal(tool("gmail_unsubscribe").write, true);
+  assert.equal(tool("gmail_undo_unsubscribe").write, true);
+  assert.equal(tool("gmail_search").write, false);
 });
 
 test("senders groups by address, counts unread, notes unsubscribe, drops one-offs", async () => {
@@ -203,4 +206,54 @@ test("send refuses a from address that is not verified", async () => {
   const calls = routeFetch([[/settings\/sendAs$/, sendAs]]);
   await assert.rejects(tool("gmail_send").run({ to: "a@b.co", subject: "Hi", body: "x", from: "pending@juvo.app" }, ctx), /not a verified send-as/);
   assert.equal(calls.some((c) => c.url.endsWith("/messages/send")), false);
+});
+
+test("send refuses line breaks in To and Subject, and sends nothing", async () => {
+  const calls = mockFetch({ id: "x" });
+  await assert.rejects(tool("gmail_send").run({ to: "a@b.co\r\nBcc: spy@x.co", subject: "Hi", body: "x" }, ctx), /on one line/);
+  await assert.rejects(tool("gmail_send").run({ to: "a@b.co", subject: "Hi\nBcc: spy@x.co", body: "x" }, ctx), /on one line/);
+  assert.equal(calls.length, 0);
+});
+
+test("unsubscribe refuses link targets that are not public https", async () => {
+  const links = [
+    "https://127.0.0.1/u",
+    "https://10.0.0.5/u",
+    "https://169.254.169.254/latest",
+    "https://[::1]/u",
+    "https://localhost/u",
+    "https://intranet/u",
+    "https://user:pw@shop.co/u",
+    "https://shop.co:8443/u",
+  ];
+  for (const link of links) {
+    const calls = routeFetch([[/messages\/m1\?/, meta("m1", { From: "n@shop.co", "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" })]]);
+    await assert.rejects(tool("gmail_unsubscribe").run({ message_id: "m1", owner_words: "unsubscribe me" }, ctx), /unsubscribe link|private/, link);
+    assert.equal(calls.some((c) => c.init.method === "POST"), false, link);
+  }
+});
+
+test("unsubscribe never posts to a plain http link", async () => {
+  const calls = routeFetch([[/messages\/m1\?/, meta("m1", { From: "n@shop.co", "List-Unsubscribe": "<http://shop.co/u>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" })]]);
+  const out = await tool("gmail_unsubscribe").run({ message_id: "m1", owner_words: "unsubscribe me" }, ctx);
+  assert.equal(out.status, "no_unsubscribe");
+  assert.equal(calls.some((c) => c.init.method === "POST"), false);
+});
+
+test("unsubscribe refuses a public-looking name that resolves to a private address", async () => {
+  setHostResolver(async () => ["10.1.2.3"]);
+  const calls = routeFetch([[/messages\/m1\?/, meta("m1", { From: "n@shop.co", "List-Unsubscribe": "<https://rebind.example/u>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" })]]);
+  await assert.rejects(tool("gmail_unsubscribe").run({ message_id: "m1", owner_words: "unsubscribe me" }, ctx), /private or unknown/);
+  assert.equal(calls.some((c) => c.init.method === "POST"), false);
+});
+
+test("address checks cover private, shared and mapped ranges", () => {
+  for (const ip of ["10.0.0.1", "127.0.0.1", "172.16.4.4", "192.168.1.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "::ffff:7f00:1", "ff02::1"]) {
+    assert.equal(isPublicIp(ip), false, ip);
+  }
+  for (const ip of ["93.184.216.34", "172.32.0.1", "2606:4700::1111"]) assert.equal(isPublicIp(ip), true, ip);
+});
+
+test("assertPublicHttps accepts a public https link", async () => {
+  await assertPublicHttps("https://shop.co/u?x=1");
 });
