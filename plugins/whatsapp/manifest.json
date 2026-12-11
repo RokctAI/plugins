@@ -7,7 +7,7 @@
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["whatsapp_send_text", "whatsapp_send_template"]}
+    "sticks": {"entry": "sticks/index.ts", "tools": ["whatsapp_send_text", "whatsapp_send_template", "whatsapp_send_file"]}
   },
   "auth": "api_key",
   "platform_keys": ["WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"],
