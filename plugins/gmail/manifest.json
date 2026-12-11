@@ -1,13 +1,13 @@
 {
   "id": "gmail",
   "name": "Gmail",
-  "summary": "Search, read and send Gmail through the person's Google account.",
+  "summary": "Read, sort and send Gmail, unsubscribe from lists, see who hasn't replied.",
   "icon": "icon.svg",
   "category": "email",
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["gmail_search", "gmail_read", "gmail_send"]}
+    "sticks": {"entry": "sticks/index.ts", "tools": ["gmail_search", "gmail_read", "gmail_send", "gmail_sort", "gmail_senders", "gmail_unsubscribe", "gmail_awaiting_reply"]}
   },
   "auth": "oauth2",
   "platform_keys": ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
