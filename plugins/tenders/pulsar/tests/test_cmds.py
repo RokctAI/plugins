@@ -128,6 +128,38 @@ class Tenders(unittest.TestCase):
         self.assertEqual([i["slug"] for i in got["matches"]], ["a", "c"])
         self.assertIn("compliance_gaps", got["matches"][0])
 
+    def test_ranked_drops_too_soon_and_marks_urgent(self):
+        items = [{"slug": "late", "closing_date": "2026-12-30", "category": "x"},
+                 {"slug": "soon", "closing_date": "2026-12-02", "category": "x"},
+                 {"slug": "urgent", "closing_date": "2026-12-06", "category": "x"},
+                 {"slug": "nodate", "closing_date": "See Documents", "category": "x"}]
+        got = m.ranked(items, {}, "2026-12-01")
+        self.assertEqual([i["slug"] for i in got], ["urgent", "late", "nodate"])
+        self.assertTrue(got[0]["urgent"])
+        self.assertFalse(got[1]["urgent"])
+
+    def test_declines_sink_a_category(self):
+        items = [{"slug": "a", "closing_date": "2026-12-10", "category": "Cleaning"},
+                 {"slug": "b", "closing_date": "2026-12-20", "category": "Construction"}]
+        got = m.ranked(items, {"cleaning": {"decline": 2}}, "2026-12-01")
+        self.assertEqual([i["slug"] for i in got], ["b", "a"])
+
+    def test_decline_is_recorded_as_feedback(self):
+        m.tender_answer("b", "decline")
+        fb = json.loads(FX.db.defaults["sticks_tender_feedback"])
+        self.assertEqual(sum(v.get("decline", 0) for v in fb.values()), 1)
+
+    def test_a_declined_tender_number_never_comes_back(self):
+        feed = [{"slug": "x1", "tender_number": "RFQ-9", "category": "Construction", "closing_date": "2026-12-20"},
+                {"slug": "x2", "tender_number": "rfq-9", "category": "Construction", "closing_date": "2026-12-28"}]
+        old, m._feed = m._feed, lambda kind: feed
+        try:
+            m.tender_prefs_set(categories="Construction")
+            m.tender_answer("x1", "decline")
+            self.assertEqual(m.tender_matches()["matches"], [])
+        finally:
+            m._feed = old
+
     def test_accept_once_then_submitted(self):
         out = m.tender_answer("a", "accept")
         self.assertEqual(out["status"], "accepted")
