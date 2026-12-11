@@ -130,7 +130,9 @@ def _clean_compliance(raw):
         exp = str(v.get("expires") or "")[:10]
         out[key] = {"held": bool(v.get("held")),
                     "expires": exp if re.match(r"^\d{4}-\d{2}-\d{2}$", exp) else None,
-                    "note": str(v.get("note") or "").strip()[:60]}
+                    "note": str(v.get("note") or "").strip()[:60],
+                    "file": str(v.get("file") or "").strip()[:120],
+                    "file_id": str(v.get("file_id") or "").strip()[:40]}
     return out
 
 
@@ -297,6 +299,12 @@ def tender_compliance_set(documents=None):
     if _stick_requester(user) is not None:
         raise TenderError("Only you can change your documents.")
     docs = _clean_compliance(documents)
+    old = _compliance()
+    for key, d in docs.items():  # the app sends the file name; the stored file id stays with it
+        prev = old.get(key) or {}
+        d["file_id"] = prev.get("file_id", "") if d["file"] and d["file"] == prev.get("file") else ""
+        if not d["file_id"]:
+            d["file"] = ""
     fx.db.set_default("sticks_tender_compliance", json.dumps(docs))
     return {"status": "saved", "documents": docs}
 
@@ -384,6 +392,40 @@ def _make_project(brief, kind):
     return doc.name
 
 
+UPLOAD_TYPES = ("pdf", "jpg", "jpeg", "png")
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+@_tender_friendly
+def tender_compliance_upload(key, name, content):
+    """The owner uploads one document's file (Ray 2026-12-11): kept private, so the Stick can attach it when it
+    sends a bid. Only the person may upload, on their screen."""
+    import base64
+    import os
+
+    from pulsar import http_api, platform_api_v16 as pa
+
+    user = _signed_in()
+    if _stick_requester(user) is not None:
+        raise TenderError("Only you can change your documents.")
+    if key not in dict(COMPLIANCE_DOCS):
+        raise TenderError("Pick one of the listed documents.")
+    name = os.path.basename(str(name or "")).strip()[:120]
+    if not name or name.rsplit(".", 1)[-1].lower() not in UPLOAD_TYPES:
+        raise TenderError("Upload a PDF or a photo (JPG or PNG).")
+    try:
+        data = base64.b64decode("".join(str(content or "").split()), validate=True)
+    except Exception:
+        raise TenderError("That file could not be read. Please try again.")
+    if not data or len(data) > MAX_UPLOAD_BYTES:
+        raise TenderError("That file is too big (10 MB at most).")
+    row = pa.save_file(http_api.session_registry(), name, data, is_private=1, user=user)
+    docs = _compliance()
+    docs[key] = dict(docs.get(key) or {}, held=True, file=name, file_id=row["name"])
+    fx.db.set_default("sticks_tender_compliance", json.dumps(_clean_compliance(docs)))
+    return {"status": "saved", "key": key, "file": name}
+
+
 _CMDS = [
     ("api.sticks.tenders.prefs_get", tender_prefs_get, [("kind", "tender")], None),
     ("api.sticks.tenders.prefs_set", tender_prefs_set, [("kind", "tender"), ("categories", None), ("provinces", None),
@@ -391,6 +433,7 @@ _CMDS = [
     ("api.sticks.tenders.matches", tender_matches, [("kind", "tender")], None),
     ("api.sticks.tenders.compliance_get", tender_compliance_get, [], None),
     ("api.sticks.tenders.compliance_set", tender_compliance_set, [("documents", _R)], ("POST",)),
+    ("api.sticks.tenders.compliance_upload", tender_compliance_upload, [("key", _R), ("name", _R), ("content", _R)], ("POST",)),
     ("api.sticks.tenders.answer", tender_answer, [("slug", _R), ("answer", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.submitted", tender_submitted, [("slug", _R), ("reference", _R), ("kind", "tender")], None),
 ]

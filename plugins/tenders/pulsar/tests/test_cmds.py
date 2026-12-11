@@ -69,8 +69,8 @@ class Tenders(unittest.TestCase):
     def test_cmds_keep_their_names_and_writes_are_post(self):
         names = {p: k["methods"] for p, k in REGISTERED}
         self.assertEqual(set(names), {"api.sticks.tenders." + n for n in (
-            "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "answer", "submitted")})
-        for w in ("prefs_set", "compliance_set", "answer"):
+            "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted")})
+        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
 
@@ -162,3 +162,33 @@ class GrantCategoryTest(unittest.TestCase):
 
     def test_real_categories_are_kept(self):
         self.assertEqual(m._with_category({"title": "Water", "category": "Construction"})["category"], "Construction")
+
+
+class ComplianceUploadTest(unittest.TestCase):
+    def setUp(self):
+        import base64
+        FX.db.defaults.clear()
+        STICK["user"] = None
+        FX.session.user = "owner@example.test"
+        self.saved = []
+        sys.modules["pulsar.http_api"] = _pulsar.http_api = _stub("pulsar.http_api", session_registry=lambda: "reg")
+        sys.modules["pulsar.platform_api_v16"] = _pulsar.platform_api_v16 = _stub(
+            "pulsar.platform_api_v16",
+            save_file=lambda reg, name, data, is_private=0, user=None: self.saved.append((name, data, is_private)) or {"name": "F-1"})
+        self.b64 = base64.b64encode(b"%PDF-1").decode()
+
+    def test_upload_keeps_the_file_private_and_on_the_document(self):
+        r = m.tender_compliance_upload("tax_clearance", "Tax 2026.pdf", self.b64)
+        self.assertEqual(r["status"], "saved")
+        self.assertEqual(self.saved, [("Tax 2026.pdf", b"%PDF-1", 1)])
+        doc = m._compliance()["tax_clearance"]
+        self.assertEqual((doc["held"], doc["file"], doc["file_id"]), (True, "Tax 2026.pdf", "F-1"))
+        # Saving the sheet with the same name keeps the stored file.
+        m.tender_compliance_set({"tax_clearance": {"held": True, "file": "Tax 2026.pdf"}})
+        self.assertEqual(m._compliance()["tax_clearance"]["file_id"], "F-1")
+
+    def test_upload_refuses_sticks_and_other_types(self):
+        self.assertEqual(m.tender_compliance_upload("tax_clearance", "x.exe", self.b64)["status"], "error")
+        STICK["user"] = "stick"
+        self.assertEqual(m.tender_compliance_upload("tax_clearance", "x.pdf", self.b64)["status"], "error")
+        self.assertEqual(self.saved, [])
