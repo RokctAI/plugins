@@ -24,6 +24,7 @@ Ray's rules carried here:
   the owner's Approve (Ray 2026-12-07).
 """
 
+import datetime as _dt
 import inspect as _inspect
 import json
 import re
@@ -35,14 +36,18 @@ _R = _inspect.Parameter.empty
 TIMEOUT = 25
 
 # -- tender and grant matching (Ray, 29 Nov 2026) ------------------------------------------------------------
-# The owner picks categories, provinces and keywords once. The responsible Stick reads tender_matches on its
-# routine and raises each match as a normal Approve/Decline ask; the owner's answer comes back through
-# tender_answer. Accept returns a project brief (deadline, briefing reminder, documents). Grants use the same flow.
+# The owner picks categories, provinces and keywords once. The Sticks engine (tender-asks.ts, no model) reads
+# tender_matches once a day and posts the best few as the lead Stick's Accept/Decline cards (Ray 2026-12-11: no Stick
+# work until Accept, and no flood); the owner's answer comes back through tender_answer. Accept returns a project brief (deadline, briefing reminder, documents). Grants use the same flow.
 # Preferences and answers are site defaults (JSON); no new doctype. The feed is the opportunities registry JSON
 # (site config opportunities_tenders_url / opportunities_grants_url).
 
 KINDS = ("tender", "grant")
 MAX_MATCHES = 20
+# Too soon to bid on: closing in fewer days than this is left out (Ray 2026-12-11).
+MIN_DAYS_TO_BID = 3
+# Closing within this many days marks a match urgent; the engine may raise it outside the daily round.
+URGENT_DAYS = 7
 
 
 class TenderError(Exception):
@@ -335,6 +340,33 @@ def tender_prefs_set(kind="tender", categories=None, provinces=None, keywords=No
     return {"status": "saved", "kind": kind, "prefs": prefs}
 
 
+def _days_left(item, today):
+    """Whole days from today to the closing date, or None when the item has no readable date."""
+    d = str(item.get("closing_date") or item.get("deadline") or "")[:10]
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", d):
+        return None
+    try:
+        return (_dt.date.fromisoformat(d) - _dt.date.fromisoformat(today[:10])).days
+    except ValueError:
+        return None
+
+
+def ranked(found, feedback, today):
+    """Best first (Ray 2026-12-11): drops what closes too soon to bid on, then ranks by fit (categories the owner
+    keeps declining sink; accepted ones rise) and closing date (soonest that can still be bid on first; no date last).
+    Each kept item gets days_left and urgent."""
+    out = []
+    for it in found:
+        left = _days_left(it, today)
+        if left is not None and left < MIN_DAYS_TO_BID:
+            continue
+        cat = str(it.get("category", "")).lower()
+        fit = (feedback.get(cat) or {}).get("accept", 0) - (feedback.get(cat) or {}).get("decline", 0)
+        out.append((-fit, left if left is not None else 10 ** 6, dict(it, days_left=left, urgent=left is not None and left <= URGENT_DAYS)))
+    out.sort(key=lambda t: (t[0], t[1]))
+    return [t[2] for t in out]
+
+
 @_tender_friendly
 def tender_matches(kind="tender"):
     _signed_in()
@@ -343,8 +375,10 @@ def tender_matches(kind="tender"):
     if prefs is None:
         return {"kind": kind, "matches": [], "message": "Choose what to look for first."}
     answered = _get_json("sticks_%s_answers" % kind, {})
-    found = matches(_feed(kind), prefs, answered)
     profile, today = _compliance(), _today()
+    numbers = set(_get_json("sticks_%s_declined_numbers" % kind, []))
+    fresh = [i for i in _feed(kind) if str(i.get("tender_number") or "").strip().lower() not in numbers]
+    found = ranked(matches(fresh, prefs, answered), _get_json("sticks_%s_feedback" % kind, {}), today)
     shown = [dict(it, compliance_gaps=compliance_gaps(it, profile, today)) for it in found[:MAX_MATCHES]]
     return {"kind": kind, "matches": shown, "more": max(0, len(found) - MAX_MATCHES)}
 
@@ -387,10 +421,23 @@ def tender_answer(slug, answer, kind="tender"):
     answers = _get_json("sticks_%s_answers" % kind, {})
     if slug in answers:
         return {"status": "already", "answer": answers[slug]}
-    item = next((i for i in _feed(kind) if i.get("slug") == slug), None) if answer == "accept" else None
+    item = next((i for i in _feed(kind) if i.get("slug") == slug), None)
+    if answer == "decline":  # remembered for good by tender number too, so a re-published one never comes back
+        number = str((item or {}).get("tender_number") or "").strip().lower()
+        if number:
+            declined = _get_json("sticks_%s_declined_numbers" % kind, [])
+            if number not in declined:
+                declined.append(number)
+                fx.db.set_default("sticks_%s_declined_numbers" % kind, json.dumps(declined))
+    if item is not None:  # every answer is feedback: categories the owner keeps declining sink in the ranking
+        feedback = _get_json("sticks_%s_feedback" % kind, {})
+        cat = str(item.get("category", "")).lower()
+        counts = feedback.setdefault(cat, {})
+        counts[answer] = counts.get(answer, 0) + 1
+        fx.db.set_default("sticks_%s_feedback" % kind, json.dumps(feedback))
     if answer == "accept" and item is None:
         raise TenderError("That %s is no longer listed." % kind)
-    brief = project_brief(item) if item else None
+    brief = project_brief(item) if item and answer == "accept" else None
     if brief:
         brief["compliance_gaps"] = compliance_gaps(item, _compliance(), _today())
     name = _make_project(brief, kind) if brief else None
