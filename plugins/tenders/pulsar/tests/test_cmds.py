@@ -151,3 +151,14 @@ class Tenders(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GrantCategoryTest(unittest.TestCase):
+    def test_general_grants_get_a_topic_from_their_words(self):
+        g = m._with_category({"title": "Accelerator for agritech startups", "category": "General"})
+        self.assertEqual(g["category"], "Agriculture & food")
+        self.assertEqual(m._with_category({"title": "Film fund", "category": ""})["category"], "Arts, media & culture")
+        self.assertEqual(m._with_category({"title": "Partnership call", "category": "General"})["category"], "Other")
+
+    def test_real_categories_are_kept(self):
+        self.assertEqual(m._with_category({"title": "Water", "category": "Construction"})["category"], "Construction")
