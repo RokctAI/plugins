@@ -174,3 +174,33 @@ test("undo list shows sender and date; undo restores archived mail and clears th
   const body = JSON.parse(String(calls.find((c) => c.url.endsWith("batchModify"))!.init.body));
   assert.deepEqual(body, { ids: ["m1", "a"], addLabelIds: ["INBOX"], removeLabelIds: ["LU"] });
 });
+
+const sendAs = {
+  sendAs: [
+    { sendAsEmail: "ray@gmail.com", isPrimary: true, isDefault: true },
+    { sendAsEmail: "Ray@Juvo.app", displayName: "Ray at Juvo", verificationStatus: "accepted" },
+    { sendAsEmail: "pending@juvo.app", verificationStatus: "pending" },
+  ],
+};
+
+test("send-as lists the own address and verified aliases only", async () => {
+  routeFetch([[/settings\/sendAs$/, sendAs]]);
+  assert.deepEqual(await tool("gmail_send_as").run({}, ctx), [
+    { email: "ray@gmail.com", name: "", default: true },
+    { email: "ray@juvo.app", name: "Ray at Juvo", default: false },
+  ]);
+});
+
+test("send from a verified alias sets the From header", async () => {
+  const calls = routeFetch([[/settings\/sendAs$/, sendAs], [/messages\/send$/, { id: "x" }]]);
+  await tool("gmail_send").run({ to: "a@b.co", subject: "Hi", body: "Hello", from: "ray@juvo.app" }, ctx);
+  const send = calls.find((c) => c.url.endsWith("/messages/send"))!;
+  const raw = Buffer.from(JSON.parse(String(send.init.body)).raw, "base64url").toString("utf8");
+  assert.match(raw, /^From: "Ray at Juvo" <ray@juvo\.app>\r\n/);
+});
+
+test("send refuses a from address that is not verified", async () => {
+  const calls = routeFetch([[/settings\/sendAs$/, sendAs]]);
+  await assert.rejects(tool("gmail_send").run({ to: "a@b.co", subject: "Hi", body: "x", from: "pending@juvo.app" }, ctx), /not a verified send-as/);
+  assert.equal(calls.some((c) => c.url.endsWith("/messages/send")), false);
+});
