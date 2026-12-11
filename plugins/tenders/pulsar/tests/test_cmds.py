@@ -192,3 +192,16 @@ class ComplianceUploadTest(unittest.TestCase):
         STICK["user"] = "stick"
         self.assertEqual(m.tender_compliance_upload("tax_clearance", "x.pdf", self.b64)["status"], "error")
         self.assertEqual(self.saved, [])
+
+
+class ExpiryReadTest(unittest.TestCase):
+    def test_expiry_word_wins_over_other_dates(self):
+        t = "Issued 2026-03-01\nTax Compliance Status PIN\nExpiry date: 31 March 2027\nPrinted 01/04/2026"
+        self.assertEqual(m.expiry_in_text(t), "2027-03-31")
+        self.assertEqual(m.expiry_in_text("Valid until 2027/01/15"), "2027-01-15")
+        self.assertIsNone(m.expiry_in_text("no dates here"))
+
+    def test_typed_date_is_checked_against_the_file(self):
+        self.assertEqual(m._date_check({"file": "a.pdf", "expires": "2027-03-31", "file_expires": "2027-03-31"}), "match")
+        self.assertEqual(m._date_check({"file": "a.pdf", "expires": "2027-04-30", "file_expires": "2027-03-31"}), "mismatch")
+        self.assertEqual(m._date_check({"file": "a.pdf", "expires": "2027-04-30", "file_expires": None}), "unread")
