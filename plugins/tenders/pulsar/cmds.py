@@ -167,11 +167,46 @@ def _today():
 FEED_URL = "https://raw.githubusercontent.com/RokctAI/opportunities/main/published/api/%ss.json"
 
 
+# Ray 2026-12-11: grants arrive as category "General", so the sheet had nothing to offer. The category is worked
+# out from the listing's own words (title, focus area, about); the first topic that fits wins.
+TOPICS = (
+    ("Agriculture & food", ("agri", "farm", "food", "crop", "livestock", "fish", "aqua", "agro", "castor", "bsf")),
+    ("Technology & innovation", ("tech", "digital", "innovat", "software", "startup", "start-up", " ai ", "data", "ict", "prototyp", "accelerator", "commerciali", "r/d", "r&d", "challenge")),
+    ("Climate & environment", ("climate", "environment", "circular", "waste", "green", "biodivers", "conservation", "marine", "ocean", "seabed", "carbon")),
+    ("Energy", ("energy", "solar", "renewable", "electric", "power")),
+    ("Water & sanitation", ("water", "sanitation", "wash ")),
+    ("Health", ("health", "medical", "clinic", "ebola", "diagnost", "disease", "nutrition", "hiv", "mental")),
+    ("Education & skills", ("educat", "school", "skill", "training", "scholar", "learn", "youth employ")),
+    ("Arts, media & culture", ("art", "film", "music", "media", "creative", "culture", "animation", "game", "screen", "language", "heritage")),
+    ("Women & youth", ("women", "girl", "gender", "youth", "young")),
+    ("Research", ("research", "fellowship", "study", "science")),
+    ("Community & social impact", ("community", "social", "civil society", "human rights", "democra", "ngo", "reform", "aboriginal", "indigenous")),
+    ("Small business growth", ("business", "sme", "msme", "entrepreneur", "enterprise", "trade", "export", "shopfront", "tourism", "hospitality", "manufactur", "town centre", "downtown", "pitch", "investment")),
+)
+
+
+def _topic(item):
+    text = " ".join(str(item.get(k) or "") for k in ("title", "focus_area", "about", "description")).lower()
+    for name, words in TOPICS:
+        if any(re.search(r"\b" + re.escape(w.strip()), text) for w in words):
+            return name
+    return "Other"
+
+
+def _with_category(item):
+    cat = str(item.get("category") or "").strip()
+    if not cat or cat.lower() in ("general", "unspecified", "n/a"):
+        item = dict(item, category=_topic(item))
+    return item
+
+
 def _feed(kind):
     url = fx.conf.get("opportunities_%ss_url" % kind) or FEED_URL % kind
     r = fx.requests.get(url, timeout=TIMEOUT)
     r.raise_for_status()
-    return r.json()
+    rows = r.json()
+    rows = rows if isinstance(rows, list) else rows.get("items", [])
+    return [_with_category(i) for i in rows if isinstance(i, dict)]
 
 
 def _tender_friendly(fn):
