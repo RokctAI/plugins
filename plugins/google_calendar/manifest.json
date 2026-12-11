@@ -6,8 +6,15 @@
   "category": "calendar",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["calendar_list_events", "calendar_free_busy", "calendar_create_event"]}
+    "pulsar": { "module": "pulsar/cmds.py" },
+    "sticks": {
+      "entry": "sticks/index.ts",
+      "tools": [
+        "calendar_list_events",
+        "calendar_free_busy",
+        "calendar_create_event"
+      ]
+    }
   },
   "auth": "oauth2",
   "platform_keys": ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],

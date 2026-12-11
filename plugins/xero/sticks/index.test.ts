@@ -7,11 +7,20 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-function mockFetch(body: unknown, status = 200): { url: string; init: RequestInit }[] {
+function mockFetch(
+  body: unknown,
+  status = 200,
+): { url: string; init: RequestInit }[] {
   const calls: { url: string; init: RequestInit }[] = [];
-  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+  globalThis.fetch = (async (
+    url: string | URL | Request,
+    init?: RequestInit,
+  ) => {
     calls.push({ url: String(url), init: init ?? {} });
-    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
   }) as typeof fetch;
   return calls;
 }
@@ -44,7 +53,17 @@ test("get_invoice requests by id", async () => {
 test("create_invoice puts an ACCREC draft with line items", async () => {
   const calls = mockFetch({ Invoices: [{ InvoiceID: "new" }] });
   await tool("xero_create_invoice").run(
-    { contact_id: "c1", lines: [{ description: "Consulting", quantity: 2, unit_amount: 500, account_code: "200" }] },
+    {
+      contact_id: "c1",
+      lines: [
+        {
+          description: "Consulting",
+          quantity: 2,
+          unit_amount: 500,
+          account_code: "200",
+        },
+      ],
+    },
     ctx,
   );
   assert.equal(calls[0].init.method, "PUT");
@@ -56,10 +75,16 @@ test("create_invoice puts an ACCREC draft with line items", async () => {
 });
 
 test("throws when not connected", async () => {
-  await assert.rejects(tool("xero_list_contacts").run({}, { connection: { access_token: "x" } }), /not connected/);
+  await assert.rejects(
+    tool("xero_list_contacts").run({}, { connection: { access_token: "x" } }),
+    /not connected/,
+  );
 });
 
 test("surfaces Xero errors", async () => {
   mockFetch({ Message: "nope" }, 400);
-  await assert.rejects(tool("xero_get_invoice").run({ invoice_id: "i1" }, ctx), /Xero 400/);
+  await assert.rejects(
+    tool("xero_get_invoice").run({ invoice_id: "i1" }, ctx),
+    /Xero 400/,
+  );
 });

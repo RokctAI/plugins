@@ -4,7 +4,10 @@ import { existsSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 
-const root = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const root = new URL("..", import.meta.url).pathname.replace(
+  /^\/([A-Za-z]:)/,
+  "$1",
+);
 const files = readdirSync(join(root, "plugins"), { withFileTypes: true })
   .filter((d) => d.isDirectory() && !d.name.startsWith("_"))
   .flatMap((d) => {
@@ -20,5 +23,9 @@ if (files.length === 0) {
   process.exit(0);
 }
 
-const result = spawnSync("npx", ["tsx", "--test", ...files], { cwd: root, stdio: "inherit", shell: true });
+const result = spawnSync("npx", ["tsx", "--test", ...files], {
+  cwd: root,
+  stdio: "inherit",
+  shell: true,
+});
 process.exit(result.status ?? 1);

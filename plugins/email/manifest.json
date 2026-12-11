@@ -6,15 +6,15 @@
   "category": "email",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/cmds.py"}
+    "pulsar": { "module": "pulsar/cmds.py" }
   },
   "auth": "imap_smtp",
   "platform_keys": [],
   "user_fields": [
-    {"key": "email_address", "label": "Email address"},
-    {"key": "password", "label": "Password or app password", "secret": true},
-    {"key": "imap_host", "label": "IMAP server (optional)"},
-    {"key": "smtp_host", "label": "SMTP server (optional)"}
+    { "key": "email_address", "label": "Email address" },
+    { "key": "password", "label": "Password or app password", "secret": true },
+    { "key": "imap_host", "label": "IMAP server (optional)" },
+    { "key": "smtp_host", "label": "SMTP server (optional)" }
   ],
   "writes_need_approval": true
 }

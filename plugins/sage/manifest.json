@@ -6,14 +6,25 @@
   "category": "accounting",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["sage_list_customers", "sage_list_suppliers", "sage_list_items", "sage_list_invoices", "sage_get_invoice", "sage_create_customer", "sage_create_invoice"]}
+    "pulsar": { "module": "pulsar/cmds.py" },
+    "sticks": {
+      "entry": "sticks/index.ts",
+      "tools": [
+        "sage_list_customers",
+        "sage_list_suppliers",
+        "sage_list_items",
+        "sage_list_invoices",
+        "sage_get_invoice",
+        "sage_create_customer",
+        "sage_create_invoice"
+      ]
+    }
   },
   "auth": "api_key",
   "platform_keys": ["SAGE_ZA_API_KEY"],
   "user_fields": [
-    {"key": "username", "label": "Sage email"},
-    {"key": "password", "label": "Sage password", "secret": true}
+    { "key": "username", "label": "Sage email" },
+    { "key": "password", "label": "Sage password", "secret": true }
   ],
   "writes_need_approval": true
 }

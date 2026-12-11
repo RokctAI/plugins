@@ -6,12 +6,21 @@
 // against the engine in this repo.
 type Ctx = {
   connection: Record<string, unknown>;
-  pulsar?: { call: (cmd: string, args: Record<string, unknown>) => Promise<unknown> };
+  pulsar?: {
+    call: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+  };
 };
 
-async function sage(cmd: string, args: Record<string, unknown>, ctx: Ctx): Promise<unknown> {
+async function sage(
+  cmd: string,
+  args: Record<string, unknown>,
+  ctx: Ctx,
+): Promise<unknown> {
   if (!ctx.pulsar) throw new Error("Sage tools need the Pulsar bridge");
-  const out = (await ctx.pulsar.call(`api.connectors.sage.${cmd}`, args)) as { status?: string; message?: string };
+  const out = (await ctx.pulsar.call(`api.connectors.sage.${cmd}`, args)) as {
+    status?: string;
+    message?: string;
+  };
   if (out?.status === "error") throw new Error(out.message ?? "Sage error");
   return out;
 }
@@ -22,7 +31,10 @@ export const tools = [
   {
     name: "sage_list_customers",
     description: "List Sage customers, optionally filtered by name.",
-    input_schema: { type: "object", properties: { query: { type: "string" }, limit: { type: "number" } } },
+    input_schema: {
+      type: "object",
+      properties: { query: { type: "string" }, limit: { type: "number" } },
+    },
     write: false,
     run: async (input: { query?: string; limit?: number }, ctx: Ctx) =>
       sage("customers", { query: input.query, limit: limit(input.limit) }, ctx),
@@ -30,22 +42,30 @@ export const tools = [
   {
     name: "sage_list_suppliers",
     description: "List Sage suppliers, optionally filtered by name.",
-    input_schema: { type: "object", properties: { query: { type: "string" }, limit: { type: "number" } } },
+    input_schema: {
+      type: "object",
+      properties: { query: { type: "string" }, limit: { type: "number" } },
+    },
     write: false,
     run: async (input: { query?: string; limit?: number }, ctx: Ctx) =>
       sage("suppliers", { query: input.query, limit: limit(input.limit) }, ctx),
   },
   {
     name: "sage_list_items",
-    description: "List Sage products and services, optionally filtered by description.",
-    input_schema: { type: "object", properties: { query: { type: "string" }, limit: { type: "number" } } },
+    description:
+      "List Sage products and services, optionally filtered by description.",
+    input_schema: {
+      type: "object",
+      properties: { query: { type: "string" }, limit: { type: "number" } },
+    },
     write: false,
     run: async (input: { query?: string; limit?: number }, ctx: Ctx) =>
       sage("items", { query: input.query, limit: limit(input.limit) }, ctx),
   },
   {
     name: "sage_list_invoices",
-    description: "List sales invoices, newest first. Filter by customer name, customer id, or unpaid only.",
+    description:
+      "List sales invoices, newest first. Filter by customer name, customer id, or unpaid only.",
     input_schema: {
       type: "object",
       properties: {
@@ -57,7 +77,12 @@ export const tools = [
     },
     write: false,
     run: async (
-      input: { query?: string; customer_id?: number; unpaid_only?: boolean; limit?: number },
+      input: {
+        query?: string;
+        customer_id?: number;
+        unpaid_only?: boolean;
+        limit?: number;
+      },
       ctx: Ctx,
     ) =>
       sage(
@@ -74,9 +99,14 @@ export const tools = [
   {
     name: "sage_get_invoice",
     description: "Get one sales invoice by its Sage id.",
-    input_schema: { type: "object", properties: { invoice_id: { type: "number" } }, required: ["invoice_id"] },
+    input_schema: {
+      type: "object",
+      properties: { invoice_id: { type: "number" } },
+      required: ["invoice_id"],
+    },
     write: false,
-    run: async (input: { invoice_id: number }, ctx: Ctx) => sage("invoice", { invoice_id: input.invoice_id }, ctx),
+    run: async (input: { invoice_id: number }, ctx: Ctx) =>
+      sage("invoice", { invoice_id: input.invoice_id }, ctx),
   },
   {
     name: "sage_create_customer",
@@ -92,12 +122,20 @@ export const tools = [
       required: ["name"],
     },
     write: true,
-    run: async (input: { name: string; email?: string; mobile?: string; tax_reference?: string }, ctx: Ctx) =>
-      sage("create_customer", input, ctx),
+    run: async (
+      input: {
+        name: string;
+        email?: string;
+        mobile?: string;
+        tax_reference?: string;
+      },
+      ctx: Ctx,
+    ) => sage("create_customer", input, ctx),
   },
   {
     name: "sage_create_invoice",
-    description: "Create a sales invoice for a Sage customer. Not emailed from here. Needs owner approval.",
+    description:
+      "Create a sales invoice for a Sage customer. Not emailed from here. Needs owner approval.",
     input_schema: {
       type: "object",
       properties: {
@@ -110,7 +148,10 @@ export const tools = [
               description: { type: "string" },
               quantity: { type: "number" },
               unit_price: { type: "number" },
-              item_id: { type: "number", description: "Optional Sage item id." },
+              item_id: {
+                type: "number",
+                description: "Optional Sage item id.",
+              },
               tax_type_id: { type: "number" },
             },
             required: ["description", "unit_price"],

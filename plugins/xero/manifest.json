@@ -6,8 +6,16 @@
   "category": "accounting",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["xero_list_invoices", "xero_get_invoice", "xero_list_contacts", "xero_create_invoice"]}
+    "pulsar": { "module": "pulsar/cmds.py" },
+    "sticks": {
+      "entry": "sticks/index.ts",
+      "tools": [
+        "xero_list_invoices",
+        "xero_get_invoice",
+        "xero_list_contacts",
+        "xero_create_invoice"
+      ]
+    }
   },
   "auth": "oauth2",
   "platform_keys": ["XERO_CLIENT_ID", "XERO_CLIENT_SECRET"],

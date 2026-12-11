@@ -3,7 +3,12 @@ type Ctx = { connection: Record<string, unknown> };
 
 const API = "https://slack.com/api";
 
-async function slack(method: string, ctx: Ctx, params: Record<string, string> = {}, body?: unknown): Promise<unknown> {
+async function slack(
+  method: string,
+  ctx: Ctx,
+  params: Record<string, string> = {},
+  body?: unknown,
+): Promise<unknown> {
   const token = String(ctx.connection.bot_token ?? "");
   if (!token) throw new Error("Slack is not connected");
   const url = `${API}/${method}?${new URLSearchParams(params)}`;
@@ -31,7 +36,10 @@ export const tools = [
     input_schema: { type: "object", properties: { limit: { type: "number" } } },
     write: false,
     run: async (input: { limit?: number }, ctx: Ctx) =>
-      slack("conversations.list", ctx, { limit: limit(input.limit), types: "public_channel" }),
+      slack("conversations.list", ctx, {
+        limit: limit(input.limit),
+        types: "public_channel",
+      }),
   },
   {
     name: "slack_read_channel",
@@ -46,11 +54,15 @@ export const tools = [
     },
     write: false,
     run: async (input: { channel_id: string; limit?: number }, ctx: Ctx) =>
-      slack("conversations.history", ctx, { channel: input.channel_id, limit: limit(input.limit) }),
+      slack("conversations.history", ctx, {
+        channel: input.channel_id,
+        limit: limit(input.limit),
+      }),
   },
   {
     name: "slack_post_message",
-    description: "Post a message to a channel as the bot. Needs owner approval.",
+    description:
+      "Post a message to a channel as the bot. Needs owner approval.",
     input_schema: {
       type: "object",
       properties: {
@@ -61,29 +73,51 @@ export const tools = [
     },
     write: true,
     run: async (input: { channel_id: string; text: string }, ctx: Ctx) =>
-      slack("chat.postMessage", ctx, {}, { channel: input.channel_id, text: input.text }),
+      slack(
+        "chat.postMessage",
+        ctx,
+        {},
+        { channel: input.channel_id, text: input.text },
+      ),
   },
   {
     name: "slack_reply_thread",
-    description: "Reply in an existing message thread as the bot. Needs owner approval.",
+    description:
+      "Reply in an existing message thread as the bot. Needs owner approval.",
     input_schema: {
       type: "object",
       properties: {
         channel_id: { type: "string" },
-        thread_ts: { type: "string", description: "Timestamp of the parent message." },
+        thread_ts: {
+          type: "string",
+          description: "Timestamp of the parent message.",
+        },
         text: { type: "string" },
       },
       required: ["channel_id", "thread_ts", "text"],
     },
     write: true,
-    run: async (input: { channel_id: string; thread_ts: string; text: string }, ctx: Ctx) =>
-      slack("chat.postMessage", ctx, {}, { channel: input.channel_id, thread_ts: input.thread_ts, text: input.text }),
+    run: async (
+      input: { channel_id: string; thread_ts: string; text: string },
+      ctx: Ctx,
+    ) =>
+      slack(
+        "chat.postMessage",
+        ctx,
+        {},
+        {
+          channel: input.channel_id,
+          thread_ts: input.thread_ts,
+          text: input.text,
+        },
+      ),
   },
   {
     name: "slack_list_users",
     description: "List users in the workspace.",
     input_schema: { type: "object", properties: { limit: { type: "number" } } },
     write: false,
-    run: async (input: { limit?: number }, ctx: Ctx) => slack("users.list", ctx, { limit: limit(input.limit) }),
+    run: async (input: { limit?: number }, ctx: Ctx) =>
+      slack("users.list", ctx, { limit: limit(input.limit) }),
   },
 ];
