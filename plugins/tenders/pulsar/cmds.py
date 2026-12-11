@@ -130,8 +130,74 @@ def _clean_compliance(raw):
         exp = str(v.get("expires") or "")[:10]
         out[key] = {"held": bool(v.get("held")),
                     "expires": exp if re.match(r"^\d{4}-\d{2}-\d{2}$", exp) else None,
-                    "note": str(v.get("note") or "").strip()[:60]}
+                    "note": str(v.get("note") or "").strip()[:60],
+                    "file": str(v.get("file") or "").strip()[:120],
+                    "file_id": str(v.get("file_id") or "").strip()[:40],
+                    "file_expires": _iso(v.get("file_expires"))}
+        out[key]["date_check"] = _date_check(out[key])
     return out
+
+
+def _iso(v):
+    v = str(v or "")[:10]
+    return v if re.match(r"^\d{4}-\d{2}-\d{2}$", v) else None
+
+
+def _date_check(d):
+    """Ray 2026-12-11: the owner types the expiry date, and it is checked against the file read by OCR.
+    "match", "mismatch" (the file says file_expires), or "unread" (no date found in the file)."""
+    if not d.get("file"):
+        return ""
+    if not d.get("file_expires"):
+        return "unread"
+    return "match" if d.get("expires") == d["file_expires"] else "mismatch"
+
+
+_MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"))}
+_DATE = re.compile(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})|(\d{1,2})[-/. ]([A-Za-z]{3,9}|\d{1,2})[-/., ]+(\d{4})")
+_EXPIRY_WORDS = re.compile(r"expir|valid\s*(until|to|till)|valid\s*thru|end\s*date|date\s*of\s*expiry", re.I)
+
+
+def _dates(text):
+    out = []
+    for m in _DATE.finditer(text or ""):
+        try:
+            if m.group(1):
+                y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            else:
+                d, mon, y = int(m.group(4)), m.group(5), int(m.group(6))
+                mo = int(mon) if mon.isdigit() else _MONTHS.get(mon[:3].lower(), 0)
+            if 1 <= mo <= 12 and 1 <= d <= 31 and 2000 <= y <= 2100:
+                out.append((m.start(), "%04d-%02d-%02d" % (y, mo, d)))
+        except ValueError:
+            continue
+    return out
+
+
+def expiry_in_text(text):
+    """The expiry date a document states: the date nearest after an expiry word, else the latest date."""
+    found = _dates(text)
+    if not found:
+        return None
+    for w in _EXPIRY_WORDS.finditer(text):
+        after = [d for pos, d in found if 0 <= pos - w.end() <= 80]
+        if after:
+            return after[0]
+    return max(d for _pos, d in found)
+
+
+def _read_text(name, data):
+    """Text of an uploaded PDF, or of a photo through our OCR service. Empty when it cannot be read."""
+    try:
+        if name.lower().endswith(".pdf"):
+            from pulsar.parsers.statement.pdf import extract_pdf_text
+            return extract_pdf_text(data) or ""
+        from pulsar import parsers
+        reader = parsers._OCR["reader"]
+        read = reader(data) if reader else ""
+        return (read.get("text") if isinstance(read, dict) else read) or ""
+    except Exception:
+        return ""
 
 
 def compliance_gaps(item, profile, today):
@@ -297,6 +363,15 @@ def tender_compliance_set(documents=None):
     if _stick_requester(user) is not None:
         raise TenderError("Only you can change your documents.")
     docs = _clean_compliance(documents)
+    old = _compliance()
+    for key, d in docs.items():  # the app sends the file name; the stored file id stays with it
+        prev = old.get(key) or {}
+        same = d["file"] and d["file"] == prev.get("file")
+        d["file_id"] = prev.get("file_id", "") if same else ""
+        d["file_expires"] = prev.get("file_expires") if same else None
+        if not d["file_id"]:
+            d["file"] = ""
+        d["date_check"] = _date_check(d)
     fx.db.set_default("sticks_tender_compliance", json.dumps(docs))
     return {"status": "saved", "documents": docs}
 
@@ -384,6 +459,42 @@ def _make_project(brief, kind):
     return doc.name
 
 
+UPLOAD_TYPES = ("pdf", "jpg", "jpeg", "png")
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+@_tender_friendly
+def tender_compliance_upload(key, name, content):
+    """The owner uploads one document's file (Ray 2026-12-11): kept private, so the Stick can attach it when it
+    sends a bid. Only the person may upload, on their screen."""
+    import base64
+    import os
+
+    from pulsar import http_api, platform_api_v16 as pa
+
+    user = _signed_in()
+    if _stick_requester(user) is not None:
+        raise TenderError("Only you can change your documents.")
+    if key not in dict(COMPLIANCE_DOCS):
+        raise TenderError("Pick one of the listed documents.")
+    name = os.path.basename(str(name or "")).strip()[:120]
+    if not name or name.rsplit(".", 1)[-1].lower() not in UPLOAD_TYPES:
+        raise TenderError("Upload a PDF or a photo (JPG or PNG).")
+    try:
+        data = base64.b64decode("".join(str(content or "").split()), validate=True)
+    except Exception:
+        raise TenderError("That file could not be read. Please try again.")
+    if not data or len(data) > MAX_UPLOAD_BYTES:
+        raise TenderError("That file is too big (10 MB at most).")
+    row = pa.save_file(http_api.session_registry(), name, data, is_private=1, user=user)
+    docs = _compliance()
+    docs[key] = dict(docs.get(key) or {}, held=True, file=name, file_id=row["name"],
+                     file_expires=expiry_in_text(_read_text(name, data)))
+    fx.db.set_default("sticks_tender_compliance", json.dumps(_clean_compliance(docs)))
+    doc = _compliance()[key]
+    return {"status": "saved", "key": key, "file": name, "file_expires": doc["file_expires"], "date_check": doc["date_check"]}
+
+
 _CMDS = [
     ("api.sticks.tenders.prefs_get", tender_prefs_get, [("kind", "tender")], None),
     ("api.sticks.tenders.prefs_set", tender_prefs_set, [("kind", "tender"), ("categories", None), ("provinces", None),
@@ -391,6 +502,7 @@ _CMDS = [
     ("api.sticks.tenders.matches", tender_matches, [("kind", "tender")], None),
     ("api.sticks.tenders.compliance_get", tender_compliance_get, [], None),
     ("api.sticks.tenders.compliance_set", tender_compliance_set, [("documents", _R)], ("POST",)),
+    ("api.sticks.tenders.compliance_upload", tender_compliance_upload, [("key", _R), ("name", _R), ("content", _R)], ("POST",)),
     ("api.sticks.tenders.answer", tender_answer, [("slug", _R), ("answer", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.submitted", tender_submitted, [("slug", _R), ("reference", _R), ("kind", "tender")], None),
 ]
