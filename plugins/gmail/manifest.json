@@ -7,7 +7,7 @@
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["gmail_search", "gmail_read", "gmail_send", "gmail_sort", "gmail_senders", "gmail_unsubscribe", "gmail_awaiting_reply"]}
+    "sticks": {"entry": "sticks/index.ts", "tools": ["gmail_search", "gmail_read", "gmail_send", "gmail_sort", "gmail_senders", "gmail_unsubscribe", "gmail_awaiting_reply", "gmail_unsubscribed", "gmail_undo_unsubscribe"]}
   },
   "auth": "oauth2",
   "platform_keys": ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],

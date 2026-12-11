@@ -109,10 +109,11 @@ test("unsubscribe posts one-click when offered and archives the sender's inbox m
   const calls = routeFetch([
     [/messages\/m1\?/, meta("m1", { From: "<n@shop.co>", "List-Unsubscribe": "<mailto:u@shop.co>, <https://shop.co/u?x=1>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" })],
     [/^https:\/\/shop\.co\/u/, {}],
+    [/\/labels$/, { labels: [{ id: "LU", name: "Unsubscribed by Stick" }] }],
     [/messages\?q=/, { messages: [{ id: "a" }, { id: "b" }] }],
     [/batchModify/, {}],
   ]);
-  const out = await tool("gmail_unsubscribe").run({ message_id: "m1", archive_all: true }, ctx);
+  const out = await tool("gmail_unsubscribe").run({ message_id: "m1", owner_words: "unsubscribe me from shop.co", archive_all: true }, ctx);
   assert.equal(out.status, "unsubscribed");
   assert.equal(out.archived, 2);
   const post = calls.find((c) => c.url.startsWith("https://shop.co/u"))!;
@@ -121,9 +122,9 @@ test("unsubscribe posts one-click when offered and archives the sender's inbox m
 
 test("unsubscribe without one-click hands back the link, or the mailto", async () => {
   routeFetch([[/messages\/m1\?/, meta("m1", { From: "a@b.co", "List-Unsubscribe": "<https://b.co/u>" })]]);
-  assert.deepEqual(await tool("gmail_unsubscribe").run({ message_id: "m1" }, ctx), { status: "open_link", sender: "a@b.co", link: "https://b.co/u" });
+  assert.deepEqual(await tool("gmail_unsubscribe").run({ message_id: "m1", owner_words: "please unsubscribe" }, ctx), { status: "open_link", sender: "a@b.co", link: "https://b.co/u" });
   routeFetch([[/messages\/m2\?/, meta("m2", { From: "a@b.co", "List-Unsubscribe": "<mailto:u@b.co>" })]]);
-  assert.equal((await tool("gmail_unsubscribe").run({ message_id: "m2" }, ctx)).status, "send_email");
+  assert.equal((await tool("gmail_unsubscribe").run({ message_id: "m2", owner_words: "opt out of these" }, ctx)).status, "send_email");
 });
 
 test("awaiting reply keeps only threads the owner wrote last", async () => {
@@ -134,4 +135,42 @@ test("awaiting reply keeps only threads the owner wrote last", async () => {
   ]);
   const out = await tool("gmail_awaiting_reply").run({}, ctx);
   assert.deepEqual(out, [{ thread_id: "t1", message_id: "s1", to: "c@c.co", subject: "Quote", sent: "Mon" }]);
+});
+
+test("'organize my inbox' never unsubscribes, and nothing is fetched", async () => {
+  const calls = routeFetch([]);
+  for (const words of ["organize my inbox", "clean up my emails", "sort my mail", "tidy my inbox please"]) {
+    await assert.rejects(tool("gmail_unsubscribe").run({ message_id: "m1", owner_words: words }, ctx), /did not ask to unsubscribe/);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("unsubscribing adds the sender's email to the undo list label", async () => {
+  const calls = routeFetch([
+    [/messages\/m1\?/, meta("m1", { From: "n@shop.co", "List-Unsubscribe": "<https://shop.co/u>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" })],
+    [/^https:\/\/shop\.co\/u/, {}],
+    [/\/labels$/, { labels: [{ id: "LU", name: "Unsubscribed by Stick" }] }],
+    [/batchModify/, {}],
+  ]);
+  await tool("gmail_unsubscribe").run({ message_id: "m1", owner_words: "Unsubscribe me from shop.co" }, ctx);
+  const body = JSON.parse(String(calls.find((c) => c.url.endsWith("batchModify"))!.init.body));
+  assert.deepEqual(body, { ids: ["m1"], addLabelIds: ["LU"] });
+});
+
+test("undo list shows sender and date; undo restores archived mail and clears the label", async () => {
+  routeFetch([
+    [/messages\?q=label/, { messages: [{ id: "m1" }] }],
+    [/messages\/m1\?/, meta("m1", { From: "News <n@shop.co>", Date: "Thu, 10 Dec 2026" })],
+  ]);
+  assert.deepEqual(await tool("gmail_unsubscribed").run({}, ctx), [{ message_id: "m1", sender: "n@shop.co", date: "Thu, 10 Dec 2026" }]);
+  const calls = routeFetch([
+    [/messages\/m1\?/, meta("m1", { From: "n@shop.co" })],
+    [/\/labels$/, { labels: [{ id: "LU", name: "Unsubscribed by Stick" }] }],
+    [/messages\?q=from/, { messages: [{ id: "a" }, { id: "m1" }] }],
+    [/batchModify/, {}],
+  ]);
+  const out = await tool("gmail_undo_unsubscribe").run({ message_id: "m1" }, ctx);
+  assert.equal(out.restored, 2);
+  const body = JSON.parse(String(calls.find((c) => c.url.endsWith("batchModify"))!.init.body));
+  assert.deepEqual(body, { ids: ["m1", "a"], addLabelIds: ["INBOX"], removeLabelIds: ["LU"] });
 });

@@ -52,5 +52,41 @@ class EmailConnector(unittest.TestCase):
         self.assertIsNone(m._stick_requester("ray@juvo.app"))
 
 
+class UnsubscribeGuard(unittest.TestCase):
+    """Ray 2026-12-11: organising mail must never unsubscribe; only the owner's own words can."""
+
+    def test_organize_my_inbox_never_unsubscribes_or_opens_the_mailbox(self):
+        with mock.patch.object(m, "_need") as need, mock.patch.object(m, "_imap") as imap:
+            for words in ("organize my inbox", "clean up my email", "sort my mail", "tidy my inbox", "", None):
+                out = m.unsubscribe("7", owner_words=words)
+                self.assertEqual(out["status"], "error")
+                self.assertIn("did not ask to unsubscribe", out["message"])
+            need.assert_not_called()
+            imap.assert_not_called()
+
+    def test_explicit_words_count(self):
+        for words in ("Unsubscribe me from the gym", "opt out of these", "stop getting their mail"):
+            self.assertTrue(m.asks_to_unsubscribe(words), words)
+
+    def test_undo_list_records_lists_and_undoes(self):
+        store = {}
+        get = lambda doc, user, key, raise_exception=False: store.get((user, key))
+        def put(doc, user, key, value):
+            store[(user, key)] = value
+        with mock.patch.object(m.fx, "get_password", get), mock.patch.object(m.fx, "set_password", put), \
+                mock.patch.object(m, "_need", return_value=({}, "pw")):
+            m._remember_unsubscribe("News@Shop.co", "one_click")
+            m._remember_unsubscribe("news@shop.co", "email")
+            rows = m.unsubscribed()["unsubscribed"]
+            self.assertEqual([(r["sender"], r["how"]) for r in rows], [("news@shop.co", "email")])
+            self.assertEqual(m.undo_unsubscribe("news@shop.co")["status"], "ok")
+            self.assertEqual(m.unsubscribed()["unsubscribed"], [])
+            self.assertEqual(m.undo_unsubscribe("news@shop.co")["status"], "error")
+
+    def test_unsubscribe_needs_owner_words_param(self):
+        params = {name: p for name, _, p, _ in m._EMAIL_CMDS}
+        self.assertIn(("owner_words", m._R), params["unsubscribe"])
+
+
 if __name__ == "__main__":
     unittest.main()

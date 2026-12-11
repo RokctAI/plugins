@@ -37,6 +37,7 @@ IMAP over POP3: POP3 only downloads, cannot search on the server, has no folders
 covers reading in place and sending with the same login.
 """
 
+import datetime
 import email
 import email.header
 import email.utils
@@ -490,10 +491,38 @@ def _https_post_one_click(url):
         return r.status
 
 
+# Hard rule (Ray 2026-12-11, after another assistant unsubscribed him when he only asked it to organise his mail):
+# unsubscribing needs the owner's own words asking for it. "Organise", "clean up", "sort", "tidy" never unsubscribe.
+ASKS_TO_UNSUBSCRIBE = re.compile(
+    r"\bunsubscrib|\bopt[ -]?out\b|\bstop (getting|receiving|sending)\b|\btake me off\b|\bremove me from\b", re.I)
+UNDO_KEY = "unsubscribed"  # the undo list, kept in the same password store entry as the mailbox (no rows of mail)
+UNDO_MAX = 500
+
+
+def asks_to_unsubscribe(owner_words):
+    return bool(ASKS_TO_UNSUBSCRIBE.search(owner_words or ""))
+
+
+def _undo_list(user):
+    raw = fx.get_password(STORE, user, UNDO_KEY, raise_exception=False)
+    return json.loads(raw) if raw else []
+
+
+def _remember_unsubscribe(sender, how, now=None):
+    user = _mailbox_owner()
+    sender = (sender or "").lower()
+    rows = [r for r in _undo_list(user) if r.get("sender") != sender]
+    rows.append({"sender": sender, "how": how, "date": (now or datetime.datetime.now(datetime.timezone.utc)).date().isoformat()})
+    fx.set_password(STORE, user, UNDO_KEY, json.dumps(rows[-UNDO_MAX:]))
+
+
 @_friendly
-def unsubscribe(uid, folder="INBOX"):
-    """Unsubscribes from the list one email came from. A write: the Stick asks the owner first.
-    One-click https (RFC 8058) or a mailto unsubscribe email; a plain web link is returned for the person to open."""
+def unsubscribe(uid, owner_words=None, folder="INBOX"):
+    """Unsubscribes from the list one email came from, only when the owner's own words ask for it. A write: the
+    Stick asks the owner first, one sender at a time. One-click https (RFC 8058) or a mailto unsubscribe email; a
+    plain web link is returned for the person to open. Each unsubscribe goes on the undo list."""
+    if not asks_to_unsubscribe(owner_words):
+        raise EmailError("The owner did not ask to unsubscribe. Organising mail never unsubscribes.")
     cfg, password = _need()
     conn = _imap(cfg, password)
     try:
@@ -510,6 +539,7 @@ def unsubscribe(uid, folder="INBOX"):
     u = parse_unsubscribe(h.get("List-Unsubscribe"), h.get("List-Unsubscribe-Post"))
     if u["one_click"]:
         _https_post_one_click(u["https"])
+        _remember_unsubscribe(sender, "one_click")
         return {"status": "unsubscribed", "sender": sender, "how": "one_click"}
     if u["mailto"] and EMAIL_RE.match(u["mailto"]):
         msg = build_message(cfg["email"], u["mailto"], "unsubscribe", "unsubscribe")
@@ -518,11 +548,33 @@ def unsubscribe(uid, folder="INBOX"):
             c.send_message(msg)
         finally:
             c.quit()
+        _remember_unsubscribe(sender, "email")
         return {"status": "unsubscribed", "sender": sender, "how": "email"}
     if u["https"]:
         return {"status": "open_link", "sender": sender, "link": u["https"],
                 "message": "This sender only offers a web page. Open the link to finish."}
     return {"status": "error", "message": "This sender gives no unsubscribe option."}
+
+
+@_friendly
+def unsubscribed():
+    """The undo list: every sender unsubscribed through this mailbox, with how and when."""
+    _need()
+    return {"status": "ok", "unsubscribed": _undo_list(_mailbox_owner())}
+
+
+@_friendly
+def undo_unsubscribe(sender):
+    """Takes a sender off the undo list. A list can't be re-joined from here: the person signs up again on the
+    sender's site, and the Stick moves that sender's mail back from Archive with move."""
+    _need()
+    user = _mailbox_owner()
+    rows = _undo_list(user)
+    keep = [r for r in rows if r.get("sender") != (sender or "").strip().lower()]
+    if len(keep) == len(rows):
+        raise EmailError("That sender is not on the unsubscribe list.")
+    fx.set_password(STORE, user, UNDO_KEY, json.dumps(keep))
+    return {"status": "ok", "sender": sender, "resubscribe": "Sign up again on the sender's site to get their mail again."}
 
 
 @_friendly
@@ -563,7 +615,9 @@ _EMAIL_CMDS = [
     ("read", read, [("uid", _R), ("folder", "INBOX")], None),
     ("folders", folders, [], None),
     ("senders", senders, [("folder", "INBOX"), ("limit", 100)], None),
-    ("unsubscribe", unsubscribe, [("uid", _R), ("folder", "INBOX")], ("POST",)),
+    ("unsubscribe", unsubscribe, [("uid", _R), ("owner_words", _R), ("folder", "INBOX")], ("POST",)),
+    ("unsubscribed", unsubscribed, [], None),
+    ("undo_unsubscribe", undo_unsubscribe, [("sender", _R)], ("POST",)),
     ("move", move, [("uids", _R), ("to_folder", _R), ("folder", "INBOX")], ("POST",)),
     ("send", send, [("to", _R), ("subject", _R), ("body", _R), ("cc", None),
                     ("in_reply_to", None), ("attachments", None)], ("POST",)),
