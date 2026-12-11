@@ -64,3 +64,17 @@ test("surfaces Meta API errors", async () => {
   mockFetch({ error: { message: "bad" } }, 400);
   await assert.rejects(tool("whatsapp_send_text").run({ to: "1", text: "x" }, ctx), /WhatsApp 400/);
 });
+
+test("send_file sends a PDF as a document with its name, and a picture inline", async () => {
+  const calls = mockFetch({ messages: [{ id: "m2" }] });
+  await tool("whatsapp_send_file").run({ to: "27821234567", link: "https://x.test/files/Report%20Q4.pdf", caption: "Q4" }, ctx);
+  let body = JSON.parse(String(calls[0].init.body));
+  assert.equal(body.type, "document");
+  assert.equal(body.document.filename, "Report Q4.pdf");
+  assert.equal(body.document.caption, "Q4");
+  await tool("whatsapp_send_file").run({ to: "27821234567", link: "https://x.test/chart.png" }, ctx);
+  body = JSON.parse(String(calls[1].init.body));
+  assert.equal(body.type, "image");
+  assert.equal(body.image.link, "https://x.test/chart.png");
+  await assert.rejects(() => tool("whatsapp_send_file").run({ to: "1", link: "http://x.test/a.pdf" }, ctx));
+});
