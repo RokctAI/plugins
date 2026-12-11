@@ -51,3 +51,87 @@ test("surfaces Gmail errors", async () => {
   mockFetch({ error: "nope" }, 401);
   await assert.rejects(tool("gmail_read").run({ message_id: "m1" }, ctx), /Gmail 401/);
 });
+
+/** Answers by URL pattern, so a tool that makes several calls can be tested. */
+function routeFetch(routes: Array<[RegExp, unknown]>): { url: string; init: RequestInit }[] {
+  const calls: { url: string; init: RequestInit }[] = [];
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    const hit = routes.find(([re]) => re.test(String(url)));
+    if (!hit) throw new Error(`no route for ${url}`);
+    return new Response(JSON.stringify(hit[1]), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  return calls;
+}
+
+const meta = (id: string, headers: Record<string, string>, labelIds: string[] = []) => ({
+  id,
+  labelIds,
+  payload: { headers: Object.entries(headers).map(([name, value]) => ({ name, value })) },
+});
+
+test("sort labels (making the label), archives and marks read in one batch", async () => {
+  const calls = routeFetch([
+    [/\/labels$/, { labels: [{ id: "L1", name: "Invoices" }] }],
+    [/batchModify/, {}],
+  ]);
+  const out = await tool("gmail_sort").run({ message_ids: ["a", "b"], label: "cold email", archive: true, mark_read: true }, ctx);
+  const batch = calls.find((c) => c.url.endsWith("batchModify"))!;
+  const body = JSON.parse(String(batch.init.body));
+  assert.deepEqual(body.ids, ["a", "b"]);
+  assert.deepEqual(body.removeLabelIds, ["INBOX", "UNREAD"]);
+  assert.equal(calls.filter((c) => c.url.endsWith("/labels") && c.init.method === "POST").length, 1);
+  assert.equal(out.sorted, 2);
+});
+
+test("sort refuses when told to do nothing", async () => {
+  routeFetch([]);
+  await assert.rejects(tool("gmail_sort").run({ message_ids: ["a"] }, ctx), /say what to do/);
+});
+
+test("sort is not a write (nothing is lost); unsubscribe is", () => {
+  assert.equal(tool("gmail_sort").write, false);
+  assert.equal(tool("gmail_unsubscribe").write, true);
+});
+
+test("senders groups by address, counts unread, notes unsubscribe, drops one-offs", async () => {
+  routeFetch([
+    [/messages\?/, { messages: [{ id: "1" }, { id: "2" }, { id: "3" }] }],
+    [/messages\/1\?/, meta("1", { From: "News <n@shop.co>", "List-Unsubscribe": "<https://shop.co/u>" }, ["UNREAD"])],
+    [/messages\/2\?/, meta("2", { From: "n@shop.co" })],
+    [/messages\/3\?/, meta("3", { From: "Ann <ann@x.co>" })],
+  ]);
+  const out = await tool("gmail_senders").run({}, ctx);
+  assert.deepEqual(out, [{ sender: "n@shop.co", from: "News <n@shop.co>", count: 2, unread: 1, message_id: "1", unsubscribe: true }]);
+});
+
+test("unsubscribe posts one-click when offered and archives the sender's inbox mail", async () => {
+  const calls = routeFetch([
+    [/messages\/m1\?/, meta("m1", { From: "<n@shop.co>", "List-Unsubscribe": "<mailto:u@shop.co>, <https://shop.co/u?x=1>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" })],
+    [/^https:\/\/shop\.co\/u/, {}],
+    [/messages\?q=/, { messages: [{ id: "a" }, { id: "b" }] }],
+    [/batchModify/, {}],
+  ]);
+  const out = await tool("gmail_unsubscribe").run({ message_id: "m1", archive_all: true }, ctx);
+  assert.equal(out.status, "unsubscribed");
+  assert.equal(out.archived, 2);
+  const post = calls.find((c) => c.url.startsWith("https://shop.co/u"))!;
+  assert.equal(post.init.body, "List-Unsubscribe=One-Click");
+});
+
+test("unsubscribe without one-click hands back the link, or the mailto", async () => {
+  routeFetch([[/messages\/m1\?/, meta("m1", { From: "a@b.co", "List-Unsubscribe": "<https://b.co/u>" })]]);
+  assert.deepEqual(await tool("gmail_unsubscribe").run({ message_id: "m1" }, ctx), { status: "open_link", sender: "a@b.co", link: "https://b.co/u" });
+  routeFetch([[/messages\/m2\?/, meta("m2", { From: "a@b.co", "List-Unsubscribe": "<mailto:u@b.co>" })]]);
+  assert.equal((await tool("gmail_unsubscribe").run({ message_id: "m2" }, ctx)).status, "send_email");
+});
+
+test("awaiting reply keeps only threads the owner wrote last", async () => {
+  routeFetch([
+    [/messages\?/, { messages: [{ id: "s1", threadId: "t1" }, { id: "s2", threadId: "t2" }, { id: "s3", threadId: "t1" }] }],
+    [/threads\/t1\?/, { messages: [meta("x", { From: "c@c.co" }), meta("s1", { To: "c@c.co", Subject: "Quote", Date: "Mon" }, ["SENT"])] }],
+    [/threads\/t2\?/, { messages: [meta("s2", {}, ["SENT"]), meta("r", { From: "d@d.co" }, ["INBOX"])] }],
+  ]);
+  const out = await tool("gmail_awaiting_reply").run({}, ctx);
+  assert.deepEqual(out, [{ thread_id: "t1", message_id: "s1", to: "c@c.co", subject: "Quote", sent: "Mon" }]);
+});

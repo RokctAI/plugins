@@ -1,7 +1,7 @@
 """Pulsar side for Gmail (Google OAuth2).
 
 This is the Google account connection. It is separate from the Email plugin, which uses IMAP/SMTP for any
-mailbox. Core runs the OAuth2 sign-in with the Gmail scopes (gmail.readonly, gmail.send) and passes the token set
+mailbox. Core runs the OAuth2 sign-in with the Gmail scopes (gmail.modify, gmail.send) and passes the token set
 in `user_fields`. The same Google OAuth client as Drive and Calendar is used (GOOGLE_OAUTH_CLIENT_ID/SECRET).
 
 connect() validates the token set and returns the record to store on the shared connection. refresh() exchanges
