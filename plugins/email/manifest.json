@@ -19,8 +19,9 @@
   ],
   "writes_need_approval": true,
   "profile": {
+    "added": "2026-12",
     "tagline": "Any mailbox, read and sent from one place",
-    "about": "Connect any mailbox that speaks IMAP and SMTP (Outlook, Yahoo or your own domain). Your Sticks read, search and send from it.",
+    "about": "Connect any mailbox that speaks IMAP and SMTP, such as Outlook, Yahoo or a mailbox on your own domain. Your Sticks can read and search your mail, pull out what needs you, and draft and send replies. Anything that sends asks you first.",
     "made_by": "Any mail provider",
     "prompts": ["What came in today that needs me?", "Reply to the last customer email"]
   }

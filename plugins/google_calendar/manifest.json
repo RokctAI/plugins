@@ -15,8 +15,11 @@
   "user_fields": [],
   "writes_need_approval": true,
   "profile": {
+    "added": "2026-12",
+    "docs_url": "https://support.google.com/calendar",
+    "support_url": "https://support.google.com/calendar/community",
     "tagline": "Your diary, kept in order",
-    "about": "Your Sticks see your Google Calendar, find a free time and book meetings.",
+    "about": "Connect Google Calendar so your Sticks can keep your diary. They see what is coming up, find when you and others are free, and book events and meetings. Useful for planning your week, finding time for a call, and making sure nothing clashes. Booking an event asks you first.",
     "made_by": "Google",
     "made_by_url": "https://workspace.google.com/products/calendar/",
     "privacy_url": "https://policies.google.com/privacy",

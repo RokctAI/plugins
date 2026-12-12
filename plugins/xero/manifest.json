@@ -15,8 +15,11 @@
   "user_fields": [],
   "writes_need_approval": true,
   "profile": {
+    "added": "2026-12",
+    "docs_url": "https://central.xero.com",
+    "support_url": "https://central.xero.com/s/contact-support",
     "tagline": "Your invoices and contacts",
-    "about": "Xero accounting. Your Sticks look up contacts and invoices and draft new invoices.",
+    "about": "Connect Xero so your books stay in one place. Your Sticks look up contacts and invoices, make invoices and tell you who owes you. Anything that changes your books asks you first.",
     "made_by": "Xero",
     "made_by_url": "https://www.xero.com",
     "privacy_url": "https://www.xero.com/legal/privacy/",

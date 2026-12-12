@@ -15,8 +15,11 @@
   "user_fields": [],
   "writes_need_approval": true,
   "profile": {
+    "added": "2026-12",
+    "docs_url": "https://support.google.com/drive",
+    "support_url": "https://support.google.com/drive/community",
     "tagline": "Your files, found and filed",
-    "about": "Your Sticks search and read your Google Drive files and make new folders and documents.",
+    "about": "Connect Google Drive so your Sticks can find and file your work. They search your files, read documents, make folders and write new documents, so a quote or a report from last month is one ask away. Making files asks you first.",
     "made_by": "Google",
     "made_by_url": "https://workspace.google.com/products/drive/",
     "privacy_url": "https://policies.google.com/privacy",

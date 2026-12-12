@@ -15,8 +15,11 @@
   "user_fields": [],
   "writes_need_approval": true,
   "profile": {
+    "added": "2026-12",
+    "docs_url": "https://support.microsoft.com/outlook",
+    "support_url": "https://support.microsoft.com/contactus",
     "tagline": "Outlook mail and calendar",
-    "about": "Your Sticks read and send Outlook mail and see and book Outlook calendar events for Microsoft 365 accounts.",
+    "about": "Connect a Microsoft 365 account so your Sticks can work with Outlook. They read your mail and see your calendar, send email and book events. Sending and booking ask you first.",
     "made_by": "Microsoft",
     "made_by_url": "https://www.microsoft.com/microsoft-365",
     "privacy_url": "https://privacy.microsoft.com",
