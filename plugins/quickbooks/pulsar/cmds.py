@@ -14,6 +14,19 @@ import urllib.request
 
 REQUIRED = ("access_token", "refresh_token", "realm_id")
 TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
+# Core runs the sign-in from this (pulsar/plugin_connections.py: oauth_start, oauth_callback).
+OAUTH = {
+    "authorize_url": "https://appcenter.intuit.com/connect/oauth2",
+    "token_url": TOKEN_URL,
+    "scopes": ["com.intuit.quickbooks.accounting"],
+    "client_env": "QBO",
+    "token_auth": "basic",
+}
+
+
+def oauth_complete(fields: dict, query: dict) -> dict:
+    """Intuit names the company on the return address (realmId); every API path needs it."""
+    return {**fields, "realm_id": query.get("realmId") or fields.get("realm_id")}
 
 
 def connect(user_fields: dict) -> dict:

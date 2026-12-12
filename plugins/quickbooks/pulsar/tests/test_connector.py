@@ -36,3 +36,11 @@ class RefreshTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OAuthCompleteTest(unittest.TestCase):
+    def test_realm_comes_from_the_return_address(self):
+        from cmds import OAUTH, connect, oauth_complete
+        out = oauth_complete({"access_token": "a", "refresh_token": "r"}, {"realmId": "4620"})
+        self.assertEqual(connect(out)["realm_id"], "4620")
+        self.assertEqual(OAUTH["token_auth"], "basic")

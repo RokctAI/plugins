@@ -35,3 +35,19 @@ class RefreshTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OAuthCompleteTest(unittest.TestCase):
+    def test_takes_the_newest_organisation(self):
+        from cmds import OAUTH, oauth_complete
+        rows = [{"tenantId": "old", "tenantType": "ORGANISATION", "createdDateUtc": "2026-01-01T00:00:00"},
+                {"tenantId": "new", "tenantType": "ORGANISATION", "createdDateUtc": "2026-12-12T00:00:00"},
+                {"tenantId": "p", "tenantType": "PRACTICE", "createdDateUtc": "2026-12-13T00:00:00"}]
+        out = oauth_complete({"access_token": "a", "refresh_token": "r"}, {}, get=lambda url, tok: rows)
+        self.assertEqual(out["tenant_id"], "new")
+        self.assertEqual(OAUTH["token_auth"], "basic")
+
+    def test_no_organisation_is_a_clear_error(self):
+        from cmds import oauth_complete
+        with self.assertRaises(ValueError):
+            oauth_complete({"access_token": "a"}, {}, get=lambda url, tok: [])
