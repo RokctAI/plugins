@@ -4,6 +4,7 @@
   "summary": "Copy this folder to start a plugin.",
   "icon": "icon.svg",
   "category": "other",
+  "job": "other",
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/connector.py"},

@@ -4,6 +4,7 @@
   "summary": "Read, sort and send Gmail, unsubscribe from lists, see who hasn't replied.",
   "icon": "icon.svg",
   "category": "email",
+  "job": "email",
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"},

@@ -4,6 +4,7 @@
   "summary": "Invoices and contacts in Xero accounting.",
   "icon": "icon.svg",
   "category": "accounting",
+  "job": "books",
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"},

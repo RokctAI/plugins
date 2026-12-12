@@ -4,6 +4,7 @@
   "summary": "Read channels and post messages through a Slack bot.",
   "icon": "icon.svg",
   "category": "messaging",
+  "job": "chat",
   "plans": ["team", "ultra"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"},

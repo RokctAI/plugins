@@ -4,6 +4,7 @@
   "summary": "Public tenders and grants that fit what the owner picked, raised as Approve or Decline asks.",
   "icon": "icon.svg",
   "category": "other",
+  "job": "tenders",
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"}

@@ -4,6 +4,7 @@
   "summary": "Outlook mail and calendar for Microsoft 365 accounts.",
   "icon": "icon.svg",
   "category": "email",
+  "job": "email",
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"},
