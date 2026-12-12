@@ -13,5 +13,26 @@
   "auth": "oauth2",
   "platform_keys": ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
   "user_fields": [],
-  "writes_need_approval": true
+  "writes_need_approval": true,
+  "profile": {
+    "tagline": "Your Gmail, read, sorted and answered",
+    "about": "Your Sticks search and read your Gmail, sort it, send replies, tell you who has not replied, and unsubscribe you from lists.",
+    "made_by": "Google",
+    "made_by_url": "https://workspace.google.com/products/gmail/",
+    "privacy_url": "https://policies.google.com/privacy",
+    "sign_in_host": "google.com",
+    "prompts": ["Who has not replied to me this week?", "Unsubscribe me from newsletters I never open", "Draft replies to today's customer emails"],
+    "tools": [
+      {"name": "gmail_search", "title": "Search your email", "asks": false},
+      {"name": "gmail_read", "title": "Read an email", "asks": false},
+      {"name": "gmail_send", "title": "Send an email", "asks": true},
+      {"name": "gmail_send_as", "title": "Send from another of your addresses", "asks": true},
+      {"name": "gmail_sort", "title": "Sort and label email", "asks": true},
+      {"name": "gmail_senders", "title": "See who emails you most", "asks": false},
+      {"name": "gmail_unsubscribe", "title": "Unsubscribe from a list", "asks": true},
+      {"name": "gmail_awaiting_reply", "title": "See who has not replied", "asks": false},
+      {"name": "gmail_unsubscribed", "title": "See lists you left", "asks": false},
+      {"name": "gmail_undo_unsubscribe", "title": "Undo an unsubscribe", "asks": true}
+    ]
+  }
 }

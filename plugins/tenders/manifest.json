@@ -12,5 +12,11 @@
   "auth": "none",
   "platform_keys": [],
   "user_fields": [],
-  "writes_need_approval": true
+  "writes_need_approval": true,
+  "profile": {
+    "tagline": "Tenders and grants that fit you",
+    "about": "Public tenders and grants that match what you picked. Your Sticks raise each one as an Approve or Decline ask.",
+    "made_by": "Sticks",
+    "prompts": ["Show tenders closing this week"]
+  }
 }

@@ -13,5 +13,20 @@
   "auth": "oauth2",
   "platform_keys": ["MS_GRAPH_CLIENT_ID", "MS_GRAPH_CLIENT_SECRET"],
   "user_fields": [],
-  "writes_need_approval": true
+  "writes_need_approval": true,
+  "profile": {
+    "tagline": "Outlook mail and calendar",
+    "about": "Your Sticks read and send Outlook mail and see and book Outlook calendar events for Microsoft 365 accounts.",
+    "made_by": "Microsoft",
+    "made_by_url": "https://www.microsoft.com/microsoft-365",
+    "privacy_url": "https://privacy.microsoft.com",
+    "sign_in_host": "microsoft.com",
+    "prompts": ["What came in today that needs me?"],
+    "tools": [
+      {"name": "m365_list_mail", "title": "See your email", "asks": false},
+      {"name": "m365_list_events", "title": "See your events", "asks": false},
+      {"name": "m365_send_mail", "title": "Send an email", "asks": true},
+      {"name": "m365_create_event", "title": "Book an event", "asks": true}
+    ]
+  }
 }

@@ -13,5 +13,13 @@
   "auth": "api_key",
   "platform_keys": [],
   "user_fields": [{"key": "api_key", "label": "API key", "secret": true}],
-  "writes_need_approval": true
+  "writes_need_approval": true,
+  "profile": {
+    "tagline": "One line on what it is for",
+    "about": "What it does, in plain words.",
+    "made_by": "Who makes the app",
+    "tools": [
+      {"name": "example_list", "title": "See examples", "asks": false}
+    ]
+  }
 }

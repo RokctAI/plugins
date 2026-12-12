@@ -13,5 +13,21 @@
   "auth": "oauth2",
   "platform_keys": ["QBO_CLIENT_ID", "QBO_CLIENT_SECRET"],
   "user_fields": [],
-  "writes_need_approval": true
+  "writes_need_approval": true,
+  "profile": {
+    "tagline": "Your books, invoices and customers",
+    "about": "QuickBooks Online. Your Sticks look up customers and invoices and draft new ones, so your books stay in one place.",
+    "made_by": "Intuit",
+    "made_by_url": "https://quickbooks.intuit.com",
+    "privacy_url": "https://www.intuit.com/privacy/statement/",
+    "sign_in_host": "intuit.com",
+    "prompts": ["Who owes us money this month?"],
+    "tools": [
+      {"name": "qbo_list_invoices", "title": "See your invoices", "asks": false},
+      {"name": "qbo_get_invoice", "title": "Read an invoice", "asks": false},
+      {"name": "qbo_list_customers", "title": "See your customers", "asks": false},
+      {"name": "qbo_create_customer", "title": "Add a customer", "asks": true},
+      {"name": "qbo_create_invoice", "title": "Make an invoice", "asks": true}
+    ]
+  }
 }

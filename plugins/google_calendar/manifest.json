@@ -13,5 +13,19 @@
   "auth": "oauth2",
   "platform_keys": ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
   "user_fields": [],
-  "writes_need_approval": true
+  "writes_need_approval": true,
+  "profile": {
+    "tagline": "Your diary, kept in order",
+    "about": "Your Sticks see your Google Calendar, find a free time and book meetings.",
+    "made_by": "Google",
+    "made_by_url": "https://workspace.google.com/products/calendar/",
+    "privacy_url": "https://policies.google.com/privacy",
+    "sign_in_host": "google.com",
+    "prompts": ["What is on my diary tomorrow?", "Find an hour for a call this week"],
+    "tools": [
+      {"name": "calendar_list_events", "title": "See your events", "asks": false},
+      {"name": "calendar_free_busy", "title": "Find when you are free", "asks": false},
+      {"name": "calendar_create_event", "title": "Book an event", "asks": true}
+    ]
+  }
 }

@@ -28,6 +28,7 @@ Set `"id"` in the manifest to the same value.
 | `platform_keys` | OUR keys (e.g. `SAGE_ZA_API_KEY`). Env var names only. |
 | `user_fields` | What the tenant types in to connect. Mark passwords `secret`. |
 | `writes_need_approval` | Default `true`: any tool that sends, posts or changes data asks the owner first. |
+| `profile` | The plugin's page in the app: `tagline`, `about`, optional `made_by`, `made_by_url`, `privacy_url`, `sign_in_host`, `prompts` (ready-made asks; leave out when none) and `tools` (one `{name, title, asks}` per Sticks tool, title in plain words). `scripts/check.py` checks the tools match. |
 
 A plugin needs at least one side. Most have both.
 
