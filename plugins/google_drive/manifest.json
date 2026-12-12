@@ -13,5 +13,20 @@
   "auth": "oauth2",
   "platform_keys": ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
   "user_fields": [],
-  "writes_need_approval": true
+  "writes_need_approval": true,
+  "profile": {
+    "tagline": "Your files, found and filed",
+    "about": "Your Sticks search and read your Google Drive files and make new folders and documents.",
+    "made_by": "Google",
+    "made_by_url": "https://workspace.google.com/products/drive/",
+    "privacy_url": "https://policies.google.com/privacy",
+    "sign_in_host": "google.com",
+    "prompts": ["Find last month's quote for this customer"],
+    "tools": [
+      {"name": "gdrive_search_files", "title": "Search your files", "asks": false},
+      {"name": "gdrive_read_file", "title": "Read a file", "asks": false},
+      {"name": "gdrive_create_folder", "title": "Make a folder", "asks": true},
+      {"name": "gdrive_create_text_file", "title": "Make a document", "asks": true}
+    ]
+  }
 }

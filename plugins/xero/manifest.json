@@ -13,5 +13,20 @@
   "auth": "oauth2",
   "platform_keys": ["XERO_CLIENT_ID", "XERO_CLIENT_SECRET"],
   "user_fields": [],
-  "writes_need_approval": true
+  "writes_need_approval": true,
+  "profile": {
+    "tagline": "Your invoices and contacts",
+    "about": "Xero accounting. Your Sticks look up contacts and invoices and draft new invoices.",
+    "made_by": "Xero",
+    "made_by_url": "https://www.xero.com",
+    "privacy_url": "https://www.xero.com/legal/privacy/",
+    "sign_in_host": "xero.com",
+    "prompts": ["Who owes us money this month?"],
+    "tools": [
+      {"name": "xero_list_invoices", "title": "See your invoices", "asks": false},
+      {"name": "xero_get_invoice", "title": "Read an invoice", "asks": false},
+      {"name": "xero_list_contacts", "title": "See your contacts", "asks": false},
+      {"name": "xero_create_invoice", "title": "Make an invoice", "asks": true}
+    ]
+  }
 }

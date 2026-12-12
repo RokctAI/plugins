@@ -16,5 +16,23 @@
     {"key": "username", "label": "Sage email"},
     {"key": "password", "label": "Sage password", "secret": true}
   ],
-  "writes_need_approval": true
+  "writes_need_approval": true,
+  "profile": {
+    "tagline": "Your books, invoices and bills",
+    "about": "Sage Business Cloud Accounting for South Africa. Your Sticks keep customers, suppliers and invoices here, so your books stay in one place.",
+    "made_by": "Sage",
+    "made_by_url": "https://www.sage.com/en-za/",
+    "privacy_url": "https://www.sage.com/en-za/legal/privacy-and-cookies/",
+    "sign_in_host": "sage.com",
+    "prompts": ["Who owes us money this month?", "Draft invoices for this week's jobs"],
+    "tools": [
+      {"name": "sage_list_customers", "title": "See your customers", "asks": false},
+      {"name": "sage_list_suppliers", "title": "See your suppliers", "asks": false},
+      {"name": "sage_list_items", "title": "See your items", "asks": false},
+      {"name": "sage_list_invoices", "title": "See your invoices", "asks": false},
+      {"name": "sage_get_invoice", "title": "Read an invoice", "asks": false},
+      {"name": "sage_create_customer", "title": "Add a customer", "asks": true},
+      {"name": "sage_create_invoice", "title": "Make an invoice", "asks": true}
+    ]
+  }
 }

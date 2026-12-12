@@ -21,6 +21,10 @@ for d in sorted(p for p in (root / "plugins").iterdir() if p.is_dir()):
         if t in tools and d.name != "_template":
             errs.append(f"tool {t} already owned by {tools[t]}")
         tools[t] = d.name
+    # The profile page lists every tool in plain words (Ray 2026-12-12): one entry per declared tool, no more.
+    named = [t["name"] for t in m.get("profile", {}).get("tools", [])]
+    if "profile" in m and sorted(named) != sorted(declared):
+        errs.append(f"profile tools {sorted(named)} != manifest tools {sorted(declared)}")
     entry = m.get("sides", {}).get("sticks", {}).get("entry")
     if entry and (d / entry).exists():
         exported = set(re.findall(r'^\s*name:\s*"([a-z][a-z0-9_]*)"', (d / entry).read_text(), re.M))

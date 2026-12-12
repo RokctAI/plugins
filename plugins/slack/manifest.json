@@ -13,5 +13,21 @@
   "auth": "oauth2",
   "platform_keys": ["SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET"],
   "user_fields": [],
-  "writes_need_approval": true
+  "writes_need_approval": true,
+  "profile": {
+    "tagline": "Your team chat",
+    "about": "Your Sticks read Slack channels and post and reply through a Slack bot.",
+    "made_by": "Slack",
+    "made_by_url": "https://slack.com",
+    "privacy_url": "https://slack.com/trust/privacy/privacy-policy",
+    "sign_in_host": "slack.com",
+    "prompts": ["What did the team talk about today?"],
+    "tools": [
+      {"name": "slack_list_channels", "title": "See your channels", "asks": false},
+      {"name": "slack_read_channel", "title": "Read a channel", "asks": false},
+      {"name": "slack_list_users", "title": "See your team", "asks": false},
+      {"name": "slack_post_message", "title": "Post a message", "asks": true},
+      {"name": "slack_reply_thread", "title": "Reply in a thread", "asks": false}
+    ]
+  }
 }

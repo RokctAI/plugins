@@ -17,5 +17,11 @@
     {"key": "imap_host", "label": "IMAP server (optional)"},
     {"key": "smtp_host", "label": "SMTP server (optional)"}
   ],
-  "writes_need_approval": true
+  "writes_need_approval": true,
+  "profile": {
+    "tagline": "Any mailbox, read and sent from one place",
+    "about": "Connect any mailbox that speaks IMAP and SMTP (Outlook, Yahoo or your own domain). Your Sticks read, search and send from it.",
+    "made_by": "Any mail provider",
+    "prompts": ["What came in today that needs me?", "Reply to the last customer email"]
+  }
 }

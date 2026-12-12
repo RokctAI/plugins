@@ -13,5 +13,17 @@
   "auth": "api_key",
   "platform_keys": ["WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"],
   "user_fields": [],
-  "writes_need_approval": true
+  "writes_need_approval": true,
+  "profile": {
+    "tagline": "Messages from the shared Sticks number",
+    "about": "Your Sticks send WhatsApp messages, templates and files from the shared hub number.",
+    "made_by": "Meta",
+    "made_by_url": "https://business.whatsapp.com",
+    "privacy_url": "https://www.whatsapp.com/legal/privacy-policy",
+    "tools": [
+      {"name": "whatsapp_send_text", "title": "Send a message", "asks": true},
+      {"name": "whatsapp_send_template", "title": "Send a template message", "asks": true},
+      {"name": "whatsapp_send_file", "title": "Send a file", "asks": true}
+    ]
+  }
 }
