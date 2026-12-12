@@ -16,6 +16,32 @@ import urllib.request
 
 REQUIRED = ("access_token", "refresh_token", "tenant_id")
 TOKEN_URL = "https://identity.xero.com/connect/token"
+# Core runs the sign-in from this (pulsar/plugin_connections.py: oauth_start, oauth_callback).
+OAUTH = {
+    "authorize_url": "https://login.xero.com/identity/connect/authorize",
+    "token_url": TOKEN_URL,
+    "scopes": ["openid", "profile", "email", "offline_access", "accounting.transactions", "accounting.contacts", "accounting.settings.read"],
+    "client_env": "XERO",
+    "token_auth": "basic",
+    "pkce": True,
+}
+CONNECTIONS_URL = "https://api.xero.com/connections"
+
+
+def oauth_complete(fields: dict, query: dict, get=None) -> dict:
+    """Xero's tokens can reach several organisations; the one just authorised is the newest connection."""
+    rows = (get or _get_json)(CONNECTIONS_URL, fields["access_token"])
+    orgs = [r for r in rows or [] if isinstance(r, dict) and r.get("tenantType", "ORGANISATION") == "ORGANISATION"]
+    if not orgs:
+        raise ValueError("No Xero organisation was shared. Please pick one when you sign in.")
+    newest = max(orgs, key=lambda r: r.get("createdDateUtc") or "")
+    return {**fields, "tenant_id": newest["tenantId"]}
+
+
+def _get_json(url: str, token: str):
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return json.loads(resp.read().decode())
 
 
 def connect(user_fields: dict) -> dict:

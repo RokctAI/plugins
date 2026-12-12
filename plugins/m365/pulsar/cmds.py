@@ -14,6 +14,15 @@ import urllib.request
 REQUIRED = ("access_token", "refresh_token")
 TOKEN_URL = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
 SCOPES = "offline_access Mail.ReadWrite Mail.Send Calendars.ReadWrite"
+# Core runs the sign-in from this (pulsar/plugin_connections.py: oauth_start, oauth_callback).
+OAUTH = {
+    "authorize_url": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+    "token_url": TOKEN_URL,
+    "scopes": SCOPES.split(),
+    "client_env": "MS_GRAPH",
+    "params": {"prompt": "select_account"},
+    "pkce": True,
+}
 
 
 def connect(user_fields: dict) -> dict:

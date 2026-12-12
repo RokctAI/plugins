@@ -14,6 +14,15 @@ import urllib.request
 
 REQUIRED = ("access_token", "refresh_token")
 TOKEN_URL = "https://oauth2.googleapis.com/token"
+# Core runs the sign-in from this (pulsar/plugin_connections.py: oauth_start, oauth_callback).
+OAUTH = {
+    "authorize_url": "https://accounts.google.com/o/oauth2/v2/auth",
+    "token_url": TOKEN_URL,
+    "scopes": ["https://www.googleapis.com/auth/calendar"],
+    "client_env": "GOOGLE_OAUTH",
+    "params": {'access_type': 'offline', 'prompt': 'consent', 'include_granted_scopes': 'true'},
+    "pkce": True,
+}
 
 
 def connect(user_fields: dict) -> dict:
