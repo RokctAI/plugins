@@ -18,8 +18,11 @@
   ],
   "writes_need_approval": true,
   "profile": {
+    "added": "2026-12",
+    "docs_url": "https://help.accounting.sage.com/en-za/",
+    "support_url": "https://www.sage.com/en-za/support/",
     "tagline": "Your books, invoices and bills",
-    "about": "Sage Business Cloud Accounting for South Africa. Your Sticks keep customers, suppliers and invoices here, so your books stay in one place.",
+    "about": "Connect Sage Business Cloud Accounting (South Africa) so your books stay in one place. Your Sticks look up customers, suppliers, items and invoices, add customers and make invoices, and tell you who owes you. Anything that changes your books asks you first.",
     "made_by": "Sage",
     "made_by_url": "https://www.sage.com/en-za/",
     "privacy_url": "https://www.sage.com/en-za/legal/privacy-and-cookies/",

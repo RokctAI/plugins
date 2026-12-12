@@ -15,8 +15,11 @@
   "user_fields": [],
   "writes_need_approval": true,
   "profile": {
+    "added": "2026-12",
+    "docs_url": "https://faq.whatsapp.com",
+    "support_url": "https://www.whatsapp.com/contact",
     "tagline": "Messages from the shared Sticks number",
-    "about": "Your Sticks send WhatsApp messages, templates and files from the shared hub number.",
+    "about": "Your Sticks send WhatsApp messages, approved templates and files from the shared Sticks number, so customers hear from you where they already are. Sending asks you first.",
     "made_by": "Meta",
     "made_by_url": "https://business.whatsapp.com",
     "privacy_url": "https://www.whatsapp.com/legal/privacy-policy",

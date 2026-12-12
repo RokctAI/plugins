@@ -15,8 +15,11 @@
   "user_fields": [],
   "writes_need_approval": true,
   "profile": {
+    "added": "2026-12",
+    "docs_url": "https://slack.com/help",
+    "support_url": "https://slack.com/help/contact",
     "tagline": "Your team chat",
-    "about": "Your Sticks read Slack channels and post and reply through a Slack bot.",
+    "about": "Connect Slack so your Sticks can join your team chat through a Slack bot. They see your channels and team, read what was said, and post messages and replies in threads. Posting asks you first.",
     "made_by": "Slack",
     "made_by_url": "https://slack.com",
     "privacy_url": "https://slack.com/trust/privacy/privacy-policy",

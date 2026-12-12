@@ -15,8 +15,11 @@
   "user_fields": [],
   "writes_need_approval": true,
   "profile": {
+    "added": "2026-12",
+    "docs_url": "https://quickbooks.intuit.com/learn-support/",
+    "support_url": "https://quickbooks.intuit.com/learn-support/en-us/help-article/contact-support",
     "tagline": "Your books, invoices and customers",
-    "about": "QuickBooks Online. Your Sticks look up customers and invoices and draft new ones, so your books stay in one place.",
+    "about": "Connect QuickBooks Online so your books stay in one place. Your Sticks look up customers and invoices, add customers and make invoices, and tell you who owes you. Anything that changes your books asks you first.",
     "made_by": "Intuit",
     "made_by_url": "https://quickbooks.intuit.com",
     "privacy_url": "https://www.intuit.com/privacy/statement/",

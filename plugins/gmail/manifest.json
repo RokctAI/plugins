@@ -15,8 +15,11 @@
   "user_fields": [],
   "writes_need_approval": true,
   "profile": {
+    "added": "2026-12",
+    "docs_url": "https://support.google.com/mail",
+    "support_url": "https://support.google.com/mail/community",
     "tagline": "Your Gmail, read, sorted and answered",
-    "about": "Your Sticks search and read your Gmail, sort it, send replies, tell you who has not replied, and unsubscribe you from lists.",
+    "about": "Connect Gmail so your Sticks can work your inbox with you. They search and read your email, sort and label it, see who emails you most, tell you who has not replied, unsubscribe you from lists you never open (and undo it), and draft and send replies, also from your other verified addresses. Anything that sends or changes your mail asks you first.",
     "made_by": "Google",
     "made_by_url": "https://workspace.google.com/products/gmail/",
     "privacy_url": "https://policies.google.com/privacy",
