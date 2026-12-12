@@ -19,6 +19,7 @@ Set `"id"` in the manifest to the same value.
 | `name`, `summary` | Shown on the Plugins screen. Summary is one line, max 120 chars. |
 | `icon` | `icon.svg` (preferred) or `icon.png` in the folder. |
 | `category` | `email`, `calendar`, `accounting`, `code`, `storage`, `messaging`, `other`. |
+| `job` | The one job it does: `crm`, `books`, `tasks`, `hr`, `email`, `calendar`, `files`, `chat`, `tenders`, `other`. **One home per job** (Ray 2026-12-12): when a company has two things on the same job (say HubSpot and our CRM, or Xero and our ERP books), the owner picks one home once and the other is paused, never deleted. Sticks see only the home's tools. Disconnecting the home switches the other back on. Our own modules' jobs live in core `pulsar/job_homes.py`. Adding a plugin to the curated list means giving it its job. |
 | `plans` | Who sees it: `all`, or any of `free`, `starter`, `pro`, `team`, `ultra`, `hub`. |
 | `sides.pulsar.module` | Python file with the connection code (optional side). |
 | `sides.sticks.entry` | TypeScript file exporting `tools` (optional side). |

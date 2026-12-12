@@ -4,6 +4,7 @@
   "summary": "Customers, suppliers, items and invoices in Sage Business Cloud Accounting, South Africa.",
   "icon": "icon.svg",
   "category": "accounting",
+  "job": "books",
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"},

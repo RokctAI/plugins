@@ -4,6 +4,7 @@
   "summary": "Read and create customers and invoices in QuickBooks Online.",
   "icon": "icon.svg",
   "category": "accounting",
+  "job": "books",
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"},

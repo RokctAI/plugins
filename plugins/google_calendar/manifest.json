@@ -4,6 +4,7 @@
   "summary": "List, check and create events in Google Calendar.",
   "icon": "icon.svg",
   "category": "calendar",
+  "job": "calendar",
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"},

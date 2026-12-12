@@ -4,6 +4,7 @@
   "summary": "Read, search and send mail from any IMAP and SMTP mailbox.",
   "icon": "icon.svg",
   "category": "email",
+  "job": "email",
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"}

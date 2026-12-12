@@ -4,6 +4,7 @@
   "summary": "Send WhatsApp messages from the shared hub number.",
   "icon": "icon.svg",
   "category": "messaging",
+  "job": "chat",
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"},
