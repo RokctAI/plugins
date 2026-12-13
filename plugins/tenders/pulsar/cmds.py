@@ -138,7 +138,10 @@ def _clean_compliance(raw):
                     "note": str(v.get("note") or "").strip()[:60],
                     "file": str(v.get("file") or "").strip()[:120],
                     "file_id": str(v.get("file_id") or "").strip()[:40],
-                    "file_expires": _iso(v.get("file_expires"))}
+                    "file_expires": _iso(v.get("file_expires")),
+                    "sworn": _iso(v.get("sworn"))}
+        if out[key]["sworn"]:  # Ray 2026-12-13: an affidavit we could not read; the owner told us the sworn date
+            out[key]["expires"] = _plus_year(out[key]["sworn"])
         out[key]["date_check"] = _date_check(out[key])
     return out
 
@@ -428,6 +431,8 @@ def tender_compliance_set(documents=None):
         same = d["file"] and d["file"] == prev.get("file")
         d["file_id"] = prev.get("file_id", "") if same else ""
         d["file_expires"] = prev.get("file_expires") if same else None
+        if d["sworn"] and same:  # the owner's sworn date stands in for the date we could not read
+            d["file_expires"] = d["expires"]
         if not d["file_id"]:
             d["file"] = ""
         d["date_check"] = _date_check(d)
@@ -564,7 +569,11 @@ def tender_compliance_upload(key, name, content):
                      file_expires=expiry_in_text(_read_text(name, data)))
     fx.db.set_default("sticks_tender_compliance", json.dumps(_clean_compliance(docs)))
     doc = _compliance()[key]
-    return {"status": "saved", "key": key, "file": name, "file_expires": doc["file_expires"], "date_check": doc["date_check"]}
+    # Ray 2026-12-13: B-BBEE affidavits are mostly handwritten and every commissioner's stamp differs. When no date
+    # could be read, the app asks the owner the date it was sworn (sent back as documents.bbbee.sworn).
+    ask_sworn = key == "bbbee" and not doc["file_expires"]
+    return {"status": "saved", "key": key, "file": name, "file_expires": doc["file_expires"],
+            "date_check": doc["date_check"], "ask_sworn_date": ask_sworn}
 
 
 _CMDS = [
