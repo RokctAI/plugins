@@ -138,7 +138,10 @@ def _clean_compliance(raw):
                     "note": str(v.get("note") or "").strip()[:60],
                     "file": str(v.get("file") or "").strip()[:120],
                     "file_id": str(v.get("file_id") or "").strip()[:40],
-                    "file_expires": _iso(v.get("file_expires"))}
+                    "file_expires": _iso(v.get("file_expires")),
+                    "sworn": _iso(v.get("sworn"))}
+        if out[key]["sworn"]:  # Ray 2026-12-13: an affidavit we could not read; the owner told us the sworn date
+            out[key]["expires"] = _plus_year(out[key]["sworn"])
         out[key]["date_check"] = _date_check(out[key])
     return out
 
@@ -159,7 +162,7 @@ def _date_check(d):
 
 
 _MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"))}
-_DATE = re.compile(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})|(\d{1,2})[-/. ]([A-Za-z]{3,9}|\d{1,2})[-/., ]+(\d{4})")
+_DATE = re.compile(r"(\d{4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})|(\d{1,2})[-/. ]([A-Za-z]{3,9}|\d{1,2})[-/., ]+(\d{4})")
 _EXPIRY_WORDS = re.compile(r"expir|valid\s*(until|to|till)|valid\s*thru|end\s*date|date\s*of\s*expiry", re.I)
 
 
@@ -188,7 +191,32 @@ def expiry_in_text(text):
         after = [d for pos, d in found if 0 <= pos - w.end() <= 80]
         if after:
             return after[0]
+    if _AFFIDAVIT.search(text):
+        return _plus_year(_sworn_date(text, found))
     return max(d for _pos, d in found)
+
+
+# Ray 2026-12-13: a B-BBEE sworn affidavit states no expiry. It is valid 12 months from the day it was
+# sworn before a commissioner of oaths, so read that date and add a year.
+_AFFIDAVIT = re.compile(r"affidavit|commissioner\s*of\s*oaths|sworn", re.I)
+_SWORN_WORDS = re.compile(r"commissioner|sworn|signed|thus\s*done|date", re.I)
+
+
+def _sworn_date(text, found):
+    """The commissioning date: the first date shortly after the last swearing words, else the latest date."""
+    best = None
+    for w in _SWORN_WORDS.finditer(text):
+        after = [d for pos, d in found if 0 <= pos - w.end() <= 120]
+        if after:
+            best = after[0]
+    return best or max(d for _pos, d in found)
+
+
+def _plus_year(day):
+    y, m, d = int(day[:4]), day[5:7], day[8:10]
+    if m == "02" and d == "29":
+        d = "28"
+    return "%04d-%s-%s" % (y + 1, m, d)
 
 
 def _read_text(name, data):
@@ -403,6 +431,8 @@ def tender_compliance_set(documents=None):
         same = d["file"] and d["file"] == prev.get("file")
         d["file_id"] = prev.get("file_id", "") if same else ""
         d["file_expires"] = prev.get("file_expires") if same else None
+        if d["sworn"] and same:  # the owner's sworn date stands in for the date we could not read
+            d["file_expires"] = d["expires"]
         if not d["file_id"]:
             d["file"] = ""
         d["date_check"] = _date_check(d)
@@ -539,7 +569,11 @@ def tender_compliance_upload(key, name, content):
                      file_expires=expiry_in_text(_read_text(name, data)))
     fx.db.set_default("sticks_tender_compliance", json.dumps(_clean_compliance(docs)))
     doc = _compliance()[key]
-    return {"status": "saved", "key": key, "file": name, "file_expires": doc["file_expires"], "date_check": doc["date_check"]}
+    # Ray 2026-12-13: B-BBEE affidavits are mostly handwritten and every commissioner's stamp differs. When no date
+    # could be read, the app asks the owner the date it was sworn (sent back as documents.bbbee.sworn).
+    ask_sworn = key == "bbbee" and not doc["file_expires"]
+    return {"status": "saved", "key": key, "file": name, "file_expires": doc["file_expires"],
+            "date_check": doc["date_check"], "ask_sworn_date": ask_sworn}
 
 
 _CMDS = [

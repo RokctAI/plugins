@@ -233,6 +233,18 @@ class ExpiryReadTest(unittest.TestCase):
         self.assertEqual(m.expiry_in_text("Valid until 2027/01/15"), "2027-01-15")
         self.assertIsNone(m.expiry_in_text("no dates here"))
 
+    def test_sworn_date_sets_expiry(self):
+        d = m._clean_compliance({"bbbee": {"held": True, "sworn": "2026-03-14"}})["bbbee"]
+        self.assertEqual((d["sworn"], d["expires"]), ("2026-03-14", "2027-03-14"))
+
+    def test_bbbee_affidavit_valid_a_year_from_swearing(self):
+        t = ("SWORN AFFIDAVIT - B-BBEE EXEMPTED MICRO ENTERPRISE. Financial year end 28 February 2026. "
+             "Commissioner of Oaths. Signed and sworn on 14 March 2026 at Johannesburg.")
+        self.assertEqual(m.expiry_in_text(t), "2027-03-14")
+        # Police-station stamps space the date out ("2026 -03- 14") and the layout differs by station.
+        stamp = "AFFIDAVIT ... SOUTH AFRICAN POLICE SERVICE CSC 2026 -03- 14 COMMUNITY SERVICE CENTRE"
+        self.assertEqual(m.expiry_in_text(stamp), "2027-03-14")
+
     def test_typed_date_is_checked_against_the_file(self):
         self.assertEqual(m._date_check({"file": "a.pdf", "expires": "2027-03-31", "file_expires": "2027-03-31"}), "match")
         self.assertEqual(m._date_check({"file": "a.pdf", "expires": "2027-04-30", "file_expires": "2027-03-31"}), "mismatch")
