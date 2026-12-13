@@ -188,7 +188,32 @@ def expiry_in_text(text):
         after = [d for pos, d in found if 0 <= pos - w.end() <= 80]
         if after:
             return after[0]
+    if _AFFIDAVIT.search(text):
+        return _plus_year(_sworn_date(text, found))
     return max(d for _pos, d in found)
+
+
+# Ray 2026-12-13: a B-BBEE sworn affidavit states no expiry. It is valid 12 months from the day it was
+# sworn before a commissioner of oaths, so read that date and add a year.
+_AFFIDAVIT = re.compile(r"affidavit|commissioner\s*of\s*oaths|sworn", re.I)
+_SWORN_WORDS = re.compile(r"commissioner|sworn|signed|thus\s*done|date", re.I)
+
+
+def _sworn_date(text, found):
+    """The commissioning date: the first date shortly after the last swearing words, else the latest date."""
+    best = None
+    for w in _SWORN_WORDS.finditer(text):
+        after = [d for pos, d in found if 0 <= pos - w.end() <= 120]
+        if after:
+            best = after[0]
+    return best or max(d for _pos, d in found)
+
+
+def _plus_year(day):
+    y, m, d = int(day[:4]), day[5:7], day[8:10]
+    if m == "02" and d == "29":
+        d = "28"
+    return "%04d-%s-%s" % (y + 1, m, d)
 
 
 def _read_text(name, data):
