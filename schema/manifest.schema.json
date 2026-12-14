@@ -4,26 +4,162 @@
   "title": "Plugin manifest",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "name", "summary", "icon", "category", "job", "plans", "sides", "auth"],
+  "required": [
+    "id",
+    "name",
+    "summary",
+    "icon",
+    "category",
+    "job",
+    "plans",
+    "sides",
+    "auth"
+  ],
   "properties": {
-    "id": {"type": "string", "pattern": "^_?[a-z][a-z0-9_]{1,40}$", "description": "Must equal the folder name."},
-    "name": {"type": "string", "maxLength": 40},
-    "summary": {"type": "string", "maxLength": 120, "description": "One line shown on the Plugins screen."},
-    "icon": {"type": "string", "pattern": "^icon\\.(svg|png)$"},
-    "category": {"enum": ["email", "calendar", "accounting", "code", "storage", "messaging", "other"]},
-    "job": {"enum": ["crm", "books", "tasks", "hr", "email", "calendar", "files", "chat", "tenders", "other"], "description": "The one job this plugin does. One home per job: when two things on a company share a job (a plugin, or our own module), the owner picks one home and the other is paused, never deleted. other never clashes."},
-    "plans": {"type": "array", "minItems": 1, "items": {"enum": ["all", "free", "starter", "pro", "team", "ultra", "hub"]}, "description": "Plans that see the plugin at runtime. Every plugin ships in every build."},
+    "id": {
+      "type": "string",
+      "pattern": "^_?[a-z][a-z0-9_]{1,40}$",
+      "description": "Must equal the folder name."
+    },
+    "name": { "type": "string", "maxLength": 40 },
+    "summary": {
+      "type": "string",
+      "maxLength": 120,
+      "description": "One line shown on the Plugins screen."
+    },
+    "icon": { "type": "string", "pattern": "^icon\\.(svg|png)$" },
+    "category": {
+      "enum": [
+        "email",
+        "calendar",
+        "accounting",
+        "code",
+        "storage",
+        "messaging",
+        "other"
+      ]
+    },
+    "job": {
+      "enum": [
+        "crm",
+        "books",
+        "tasks",
+        "hr",
+        "email",
+        "calendar",
+        "files",
+        "chat",
+        "tenders",
+        "other"
+      ],
+      "description": "The one job this plugin does. One home per job: when two things on a company share a job (a plugin, or our own module), the owner picks one home and the other is paused, never deleted. other never clashes."
+    },
+    "plans": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "enum": ["all", "free", "starter", "pro", "team", "ultra", "hub"]
+      },
+      "description": "Plans that see the plugin at runtime. Every plugin ships in every build."
+    },
     "sides": {
-      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
       "properties": {
-        "pulsar": {"type": "object", "required": ["module"], "properties": {"module": {"type": "string"}}},
-        "sticks": {"type": "object", "required": ["entry"], "properties": {"entry": {"type": "string"}, "tools": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}}}}
+        "pulsar": {
+          "type": "object",
+          "required": ["module"],
+          "properties": { "module": { "type": "string" } }
+        },
+        "sticks": {
+          "type": "object",
+          "required": ["entry"],
+          "properties": {
+            "entry": { "type": "string" },
+            "tools": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+            }
+          }
+        }
       }
     },
-    "auth": {"enum": ["oauth2", "api_key", "imap_smtp", "github_app", "none"]},
-    "platform_keys": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}, "description": "OUR keys, read from occultation production.env. Never per-tenant."},
-    "user_fields": {"type": "array", "items": {"type": "object", "required": ["key", "label"], "properties": {"key": {"type": "string"}, "label": {"type": "string"}, "secret": {"type": "boolean"}}}},
-    "writes_need_approval": {"type": "boolean", "default": true},
-    "profile": {"type": "object", "additionalProperties": false, "description": "The plugin's profile page in the app (Ray 2026-12-12): plain words only; never raw tool names.", "required": ["tagline", "about"], "properties": {"added": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$", "description": "When it joined the catalog, YYYY-MM."}, "docs_url": {"type": "string", "format": "uri"}, "support_url": {"type": "string", "format": "uri"}, "tagline": {"type": "string", "description": "One line under the name."}, "about": {"type": "string", "description": "What it is for, a few sentences."}, "made_by": {"type": "string"}, "made_by_url": {"type": "string", "format": "uri"}, "privacy_url": {"type": "string", "format": "uri"}, "sign_in_host": {"type": "string", "description": "Where the owner signs in, e.g. google.com."}, "tools": {"type": "array", "description": "What a Stick can do with it: one entry per sides.sticks.tools name.", "items": {"type": "object", "additionalProperties": false, "required": ["name", "title", "asks"], "properties": {"name": {"type": "string"}, "title": {"type": "string", "description": "Plain words, e.g. 'Send an email'."}, "asks": {"type": "boolean", "description": "True when a Stick asks the owner first."}}}}, "prompts": {"type": "array", "items": {"type": "string"}, "description": "Ready-made asks. Leave out when there are none; the row is then hidden."}}}
+    "auth": {
+      "enum": ["oauth2", "api_key", "imap_smtp", "github_app", "none"]
+    },
+    "platform_keys": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+      "description": "OUR keys, read from occultation production.env. Never per-tenant."
+    },
+    "user_fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "label"],
+        "properties": {
+          "key": { "type": "string" },
+          "label": { "type": "string" },
+          "secret": { "type": "boolean" }
+        }
+      }
+    },
+    "writes_need_approval": { "type": "boolean", "default": true },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The plugin's profile page in the app (Ray 2026-12-12): plain words only; never raw tool names.",
+      "required": ["tagline", "about"],
+      "properties": {
+        "added": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "description": "When it joined the catalog, YYYY-MM."
+        },
+        "docs_url": { "type": "string", "format": "uri" },
+        "support_url": { "type": "string", "format": "uri" },
+        "tagline": {
+          "type": "string",
+          "description": "One line under the name."
+        },
+        "about": {
+          "type": "string",
+          "description": "What it is for, a few sentences."
+        },
+        "made_by": { "type": "string" },
+        "made_by_url": { "type": "string", "format": "uri" },
+        "privacy_url": { "type": "string", "format": "uri" },
+        "sign_in_host": {
+          "type": "string",
+          "description": "Where the owner signs in, e.g. google.com."
+        },
+        "tools": {
+          "type": "array",
+          "description": "What a Stick can do with it: one entry per sides.sticks.tools name.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "title", "asks"],
+            "properties": {
+              "name": { "type": "string" },
+              "title": {
+                "type": "string",
+                "description": "Plain words, e.g. 'Send an email'."
+              },
+              "asks": {
+                "type": "boolean",
+                "description": "True when a Stick asks the owner first."
+              }
+            }
+          }
+        },
+        "prompts": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Ready-made asks. Leave out when there are none; the row is then hidden."
+        }
+      }
+    }
   }
 }
