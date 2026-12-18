@@ -472,18 +472,30 @@ def tender_matches(kind="tender"):
 
 
 @_tender_friendly
-def tender_compliance_get():
-    """The owner's compliance documents on file (step 4)."""
+def tender_compliance_get(space=None):
+    """The owner's compliance documents on file (step 4). With space, the documents of that business, which a
+    platform admin picks on the same screen as its picks (Ray 2026-12-18: settings belong to each business)."""
     _signed_in()
-    return {"documents": _compliance(), "labels": dict(COMPLIANCE_DOCS)}
+    with contextlib.ExitStack() as stack:
+        key = _enter_space(stack, space)
+        out = {"documents": _compliance(), "labels": dict(COMPLIANCE_DOCS)}
+    return dict(out, space=key) if key else out
 
 
 @_tender_friendly
-def tender_compliance_set(documents=None):
-    """Only the person records their documents, on their screen; a Stick may not."""
+def tender_compliance_set(documents=None, space=None):
+    """Only the person records their documents, on their screen; a Stick may not. With space, that business's."""
     user = _signed_in()
     if _stick_requester(user) is not None:
         raise TenderError("Only you can change your documents.")
+    with contextlib.ExitStack() as stack:
+        key = _enter_space(stack, space, write=True)
+        docs = _save_compliance(documents)
+    out = {"status": "saved", "documents": docs}
+    return dict(out, space=key) if key else out
+
+
+def _save_compliance(documents):
     docs = _clean_compliance(documents)
     old = _compliance()
     for key, d in docs.items():  # the app sends the file name; the stored file id stays with it
@@ -497,7 +509,7 @@ def tender_compliance_set(documents=None):
             d["file"] = ""
         d["date_check"] = _date_check(d)
     fx.db.set_default("sticks_tender_compliance", json.dumps(docs))
-    return {"status": "saved", "documents": docs}
+    return docs
 
 
 @_tender_friendly
@@ -730,7 +742,7 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 
 @_tender_friendly
-def tender_compliance_upload(key, name, content):
+def tender_compliance_upload(key, name, content, space=None):
     """The owner uploads one document's file (Ray 2026-12-11): kept private, so the Stick can attach it when it
     sends a bid. Only the person may upload, on their screen."""
     import base64
@@ -752,17 +764,20 @@ def tender_compliance_upload(key, name, content):
         raise TenderError("That file could not be read. Please try again.")
     if not data or len(data) > MAX_UPLOAD_BYTES:
         raise TenderError("That file is too big (10 MB at most).")
-    row = pa.save_file(http_api.session_registry(), name, data, is_private=1, user=user)
-    docs = _compliance()
-    docs[key] = dict(docs.get(key) or {}, held=True, file=name, file_id=row["name"],
-                     file_expires=expiry_in_text(_read_text(name, data)))
-    fx.db.set_default("sticks_tender_compliance", json.dumps(_clean_compliance(docs)))
-    doc = _compliance()[key]
+    with contextlib.ExitStack() as stack:  # the file and its row are kept in the picked business, never another's
+        picked = _enter_space(stack, space, write=True)
+        row = pa.save_file(http_api.session_registry(), name, data, is_private=1, user=user)
+        docs = _compliance()
+        docs[key] = dict(docs.get(key) or {}, held=True, file=name, file_id=row["name"],
+                         file_expires=expiry_in_text(_read_text(name, data)))
+        fx.db.set_default("sticks_tender_compliance", json.dumps(_clean_compliance(docs)))
+        doc = _compliance()[key]
     # Ray 2026-12-13: B-BBEE affidavits are mostly handwritten and every commissioner's stamp differs. When no date
     # could be read, the app asks the owner the date it was sworn (sent back as documents.bbbee.sworn).
     ask_sworn = key == "bbbee" and not doc["file_expires"]
-    return {"status": "saved", "key": key, "file": name, "file_expires": doc["file_expires"],
-            "date_check": doc["date_check"], "ask_sworn_date": ask_sworn}
+    out = {"status": "saved", "key": key, "file": name, "file_expires": doc["file_expires"],
+           "date_check": doc["date_check"], "ask_sworn_date": ask_sworn}
+    return dict(out, space=picked) if picked else out
 
 
 _CMDS = [
@@ -770,9 +785,10 @@ _CMDS = [
     ("api.sticks.tenders.prefs_set", tender_prefs_set, [("kind", "tender"), ("categories", None), ("provinces", None),
                                                         ("keywords", None), ("space", None)], ("POST",)),
     ("api.sticks.tenders.matches", tender_matches, [("kind", "tender")], None),
-    ("api.sticks.tenders.compliance_get", tender_compliance_get, [], None),
-    ("api.sticks.tenders.compliance_set", tender_compliance_set, [("documents", _R)], ("POST",)),
-    ("api.sticks.tenders.compliance_upload", tender_compliance_upload, [("key", _R), ("name", _R), ("content", _R)], ("POST",)),
+    ("api.sticks.tenders.compliance_get", tender_compliance_get, [("space", None)], None),
+    ("api.sticks.tenders.compliance_set", tender_compliance_set, [("documents", _R), ("space", None)], ("POST",)),
+    ("api.sticks.tenders.compliance_upload", tender_compliance_upload, [("key", _R), ("name", _R), ("content", _R),
+                                                                        ("space", None)], ("POST",)),
     ("api.sticks.tenders.answer", tender_answer, [("slug", _R), ("answer", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.submitted", tender_submitted, [("slug", _R), ("reference", _R), ("kind", "tender")], None),
     ("api.sticks.tenders.open_project", tender_open_project, [("slug", _R), ("kind", "tender")], ("POST",)),
