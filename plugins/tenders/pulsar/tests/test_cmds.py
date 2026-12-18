@@ -69,8 +69,9 @@ class Tenders(unittest.TestCase):
     def test_cmds_keep_their_names_and_writes_are_post(self):
         names = {p: k["methods"] for p, k in REGISTERED}
         self.assertEqual(set(names), {"api.sticks.tenders." + n for n in (
-            "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted")})
-        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer"):
+            "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted",
+            "plan")})
+        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
 
@@ -248,6 +249,27 @@ class Tenders(unittest.TestCase):
         saved = self._site(companies=["Acme"], fail=("Task",))
         self.assertEqual(m.tender_answer("a", "accept")["project"]["name"], "Project-1")
         self.assertEqual([d["doctype"] for d in saved], ["Project"])
+
+    def test_accept_remembers_the_project_for_planning(self):
+        self._site(companies=["Acme"])
+        m.tender_answer("a", "accept")
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_projects"]), {"a": "Project-1"})
+
+    def test_plan_needs_an_accepted_tender_with_a_project(self):
+        self.assertIn("Only an accepted", m.tender_plan("a", [{"subject": "Price it"}])["message"])
+        self._site()  # no company, so the accept makes no project
+        m.tender_answer("a", "accept")
+        self.assertIn("no project", m.tender_plan("a", [{"subject": "Price it"}])["message"])
+
+    def test_plan_items_are_cleaned(self):
+        items = m._plan_items('[{"id": "f", "subject": " Fill SBD 1 ", "due": "2026-12-05T10:00", "weight": 4},'
+                              ' {"subject": ""}, "x", {"subject": "Price it", "depends_on": ["f", {"x": 1}], "weight": 5}]')
+        self.assertEqual([(i["id"], i["subject"], i["due"], i["weight"], i["depends_on"]) for i in items],
+                         [("f", "Fill SBD 1", "2026-12-05", None, []), ("4", "Price it", None, 5, ["f"])])
+        for bad in ([], "nope", [{"subject": " "}]):
+            with self.assertRaises(m.TenderError):
+                m._plan_items(bad)
+        self.assertEqual(len(m._plan_items([{"subject": "t%d" % i} for i in range(50)])), m.MAX_PLAN_TASKS)
 
     def test_feed_defaults_to_public_registry(self):
         FX.conf.clear()

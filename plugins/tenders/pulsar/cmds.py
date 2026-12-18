@@ -512,6 +512,10 @@ def tender_answer(slug, answer, kind="tender"):
     fx.db.set_default("sticks_%s_answers" % kind, json.dumps(answers))
     if brief:
         brief["name"] = name
+        if name:
+            projects = _get_json("sticks_%s_projects" % kind, {})
+            projects[slug] = name
+            fx.db.set_default("sticks_%s_projects" % kind, json.dumps(projects))
     return {"status": answer + "ed", "project": brief}
 
 
@@ -531,6 +535,79 @@ def tender_submitted(slug, reference, kind="tender"):
     done[slug] = {"reference": reference, "at": _today()}
     fx.db.set_default("sticks_%s_submissions" % kind, json.dumps(done))
     return {"status": "submitted", "submission": done[slug]}
+
+
+MAX_PLAN_TASKS = 30
+
+
+def _plan_items(tasks):
+    """The Stick's planned tasks, cleaned: subject (required), due (YYYY-MM-DD), note, weight and depends_on (the
+    ids of earlier items in the same plan). At most MAX_PLAN_TASKS; anything else is dropped."""
+    if isinstance(tasks, str):
+        try:
+            tasks = json.loads(tasks or "[]")
+        except ValueError:
+            raise TenderError("tasks must be a list.")
+    if not isinstance(tasks, list) or not tasks:
+        raise TenderError("Give the tasks to add, as a list.")
+    items = []
+    for n, t in enumerate(tasks[:MAX_PLAN_TASKS]):
+        if not isinstance(t, dict):
+            continue
+        subject = str(t.get("subject") or "").strip()[:140]
+        if not subject:
+            continue
+        due = str(t.get("due") or "")[:10]
+        weight = t.get("weight")
+        items.append({"id": str(t.get("id") or n + 1), "subject": subject,
+                      "due": due if re.match(r"^\d{4}-\d{2}-\d{2}$", due) else None,
+                      "note": str(t.get("note") or "").strip()[:1000] or None,
+                      "weight": weight if weight in (1, 2, 3, 5, 8) else None,
+                      "depends_on": [str(d) for d in (t.get("depends_on") or []) if isinstance(d, (str, int))]})
+    if not items:
+        raise TenderError("Each task needs a subject.")
+    return items
+
+
+@_tender_friendly
+def tender_plan(slug, tasks, kind="tender"):
+    """The Stick adds its own tasks to an accepted tender's or grant's project (Ray 2026-12-18: the Stick plans
+    the tasks; the platform only adds the briefing and the documents to get ready). A task whose subject the
+    project already has is skipped, so planning again only adds what is new. depends_on links a task to the
+    earlier ones it waits for."""
+    _signed_in()
+    kind = _kind(kind)
+    if _get_json("sticks_%s_answers" % kind, {}).get(slug) != "accept":
+        raise TenderError("Only an accepted %s has a project to plan." % kind)
+    project = _get_json("sticks_%s_projects" % kind, {}).get(slug)
+    if not project or not fx.db.exists("Project", project):
+        raise TenderError("This %s has no project, so there is nothing to add tasks to." % kind)
+    items = _plan_items(tasks)
+    company = fx.db.get_value("Project", project, "company")
+    have = {str(r.get("subject") or "").strip().lower(): r["name"]
+            for r in fx.get_all("Task", filters={"project": project}, fields=["name", "subject"])}
+    made, skipped, by_id = [], [], {}
+    for it in items:
+        key = it["subject"].lower()
+        if key in have:
+            by_id[it["id"]] = have[key]
+            skipped.append(it["subject"])
+            continue
+        doc = {"doctype": "Task", "subject": it["subject"], "status": "Open", "project": project, "company": company}
+        for field, value in (("exp_end_date", it["due"]), ("description", it["note"]), ("task_weight", it["weight"])):
+            if value:
+                doc[field] = value
+        name = fx.get_doc(doc).insert(ignore_permissions=True).name
+        have[key] = by_id[it["id"]] = name
+        made.append({"task": name, "subject": it["subject"], "item": it})
+    for m_ in made:
+        waits = [by_id[d] for d in m_["item"]["depends_on"] if d in by_id and by_id[d] != m_["task"]]
+        if waits:
+            task = fx.get_doc("Task", m_["task"])
+            for w in waits:
+                task.append("depends_on", {"task": w})
+            task.save(ignore_permissions=True)
+    return {"status": "planned", "project": project, "added": [m_["subject"] for m_ in made], "skipped": skipped}
 
 
 def project_docs(brief, kind="tender"):
@@ -645,6 +722,7 @@ _CMDS = [
     ("api.sticks.tenders.compliance_upload", tender_compliance_upload, [("key", _R), ("name", _R), ("content", _R)], ("POST",)),
     ("api.sticks.tenders.answer", tender_answer, [("slug", _R), ("answer", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.submitted", tender_submitted, [("slug", _R), ("reference", _R), ("kind", "tender")], None),
+    ("api.sticks.tenders.plan", tender_plan, [("slug", _R), ("tasks", _R), ("kind", "tender")], ("POST",)),
 ]
 
 # Imported last: importing sdk_cmds_v16 loads every SDK and plugin cmds.py.
