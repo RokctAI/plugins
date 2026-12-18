@@ -70,8 +70,8 @@ class Tenders(unittest.TestCase):
         names = {p: k["methods"] for p, k in REGISTERED}
         self.assertEqual(set(names), {"api.sticks.tenders." + n for n in (
             "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted",
-            "plan")})
-        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan"):
+            "plan", "open_project")})
+        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
 
@@ -260,6 +260,31 @@ class Tenders(unittest.TestCase):
         self._site()  # no company, so the accept makes no project
         m.tender_answer("a", "accept")
         self.assertIn("no project", m.tender_plan("a", [{"subject": "Price it"}])["message"])
+
+    def test_an_earlier_accept_gets_its_project_once(self):
+        saved = self._site(companies=["Acme"])
+        FX.db.defaults["sticks_tender_feedback"] = json.dumps({"construction": {"accept": 1}})
+        FX.db.exists = lambda doctype, name=None: (name in ("Project", "Task", "Company") if doctype == "DocType"
+                                                   else (doctype, name) == ("Project", "Project-1") and bool(saved))
+        opened = m.tender_open_project("a")
+        self.assertEqual((opened["status"], opened["name"]), ("opened", "Project-1"))
+        self.assertTrue(opened["title"])
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_answers"]), {"a": "accept"})
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_projects"]), {"a": "Project-1"})
+        self.assertEqual(m.tender_open_project("a"), {"status": "already", "name": "Project-1"})
+        self.assertEqual(len([d for d in saved if d["doctype"] == "Project"]), 1)
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_feedback"]), {"construction": {"accept": 1}})
+
+    def test_open_project_refuses_a_decline_and_says_gone_when_closed(self):
+        self._site(companies=["Acme"])
+        m.tender_answer("b", "decline")
+        self.assertIn("declined", m.tender_open_project("b")["message"])
+        self.assertEqual(m.tender_open_project("gone-slug"), {"status": "gone", "name": None})
+
+    def test_open_project_keeps_the_accept_when_no_project_can_be_made(self):
+        self._site()  # no company
+        self.assertEqual(m.tender_open_project("a")["status"], "no_project")
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_answers"]), {"a": "accept"})
 
     def test_plan_items_are_cleaned(self):
         items = m._plan_items('[{"id": "f", "subject": " Fill SBD 1 ", "due": "2026-12-05T10:00", "weight": 4},'
