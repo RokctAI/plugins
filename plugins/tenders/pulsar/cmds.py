@@ -98,8 +98,44 @@ def matches(items, prefs, answered=()):
     return out
 
 
-def project_brief(item):
-    """What an accepted tender or grant becomes: a project with a deadline, a briefing reminder and documents."""
+DOCUMENT_LEAD_DAYS = 7  # a document task is due this many days before the closing date, when that is still ahead
+
+
+def document_tasks(item, profile, today, deadline=None):
+    """The platform's own tasks for an accepted tender or grant (Ray 2026-12-18): one "Get <document> ready" for
+    each compliance document that is not on file, is out of date by the closing date, or has no copy uploaded yet.
+    The Stick plans every other task itself. CIDB counts only for construction, as in compliance_gaps."""
+    due = None
+    if deadline:
+        try:
+            lead = _dt.date.fromisoformat(deadline[:10]) - _dt.timedelta(days=DOCUMENT_LEAD_DAYS)
+            due = lead.isoformat() if lead.isoformat() >= today else deadline[:10]
+        except ValueError:
+            due = None
+    tasks = []
+    for key, label in COMPLIANCE_DOCS:
+        if key == "cidb" and "construction" not in str(item.get("category", "")).lower():
+            continue
+        d = (profile or {}).get(key) or {}
+        if not d.get("held"):
+            why = "Not on file yet."
+        elif d.get("expires") and d["expires"] < today:
+            why = "Expired on %s." % d["expires"]
+        elif d.get("expires") and deadline and d["expires"] < deadline[:10]:
+            why = "Expires on %s, before the closing date." % d["expires"]
+        elif not d.get("file_id"):
+            why = "No copy uploaded yet. Add it on Your documents."
+        else:
+            continue
+        tasks.append({"title": "Get %s ready" % label, "when": due, "where": why, "document": key})
+    return tasks
+
+
+def project_brief(item, profile=None, today=None):
+    """What an accepted tender or grant becomes: a project with a deadline, a briefing reminder, a task for each
+    document still to get ready (when the owner's documents are given) and the listing's documents. The Stick plans
+    the rest of the tasks after accept (Ray 2026-12-18: the fixed "Check compliance" and "Prepare and submit the
+    pack" tasks are gone)."""
     deadline = item.get("closing_date") or item.get("deadline")
     if not re.match(r"^\d{4}-\d{2}-\d{2}", str(deadline or "")):
         deadline = None
@@ -108,8 +144,8 @@ def project_brief(item):
         must = str(item.get("is_it_compulsory", "")).lower() == "yes"
         tasks.append({"title": ("Attend compulsory briefing" if must else "Attend briefing"),
                       "when": item.get("briefing_date_and_time"), "where": item.get("briefing_venue")})
-    tasks.append({"title": "Check compliance documents (tax clearance, CIDB, B-BBEE)"})
-    tasks.append({"title": "Prepare and submit the pack", "when": deadline})
+    if profile is not None:
+        tasks.extend(document_tasks(item, profile, today or "", deadline))
     return {"title": str(item.get("title", "")).replace("Tender Opportunity: ", "").replace("Grant Opportunity: ", ""),
             "deadline": deadline, "link": item.get("direct_link") or item.get("applying_link"),
             "documents": item.get("tender_documents"), "tasks": tasks, "source": item.get("slug")}
@@ -467,9 +503,10 @@ def tender_answer(slug, answer, kind="tender"):
         fx.db.set_default("sticks_%s_feedback" % kind, json.dumps(feedback))
     if answer == "accept" and item is None:
         raise TenderError("That %s is no longer listed." % kind)
-    brief = project_brief(item) if item and answer == "accept" else None
+    profile, today = (_compliance(), _today()) if item and answer == "accept" else (None, None)
+    brief = project_brief(item, profile, today) if profile is not None else None
     if brief:
-        brief["compliance_gaps"] = compliance_gaps(item, _compliance(), _today())
+        brief["compliance_gaps"] = compliance_gaps(item, profile, today)
     name = _make_project(brief, kind) if brief else None
     answers[slug] = answer
     fx.db.set_default("sticks_%s_answers" % kind, json.dumps(answers))
@@ -518,21 +555,43 @@ def project_docs(brief, kind="tender"):
                              t.get("where")) if x]
         if extra:
             task["description"] = " · ".join(str(x) for x in extra)
-        if t["title"].startswith("Check compliance") and brief.get("compliance_gaps"):
-            task["description"] = "Missing: " + "; ".join(brief["compliance_gaps"])
         tasks.append(task)
     return project, tasks
 
 
+def _company():
+    """The Company a project is booked to, as Frappe picks one: Global Defaults' default company, else the first
+    Company by name. None when the site has no Company yet."""
+    company = fx.db.get_single_value("Global Defaults", "default_company")
+    if company:
+        return company
+    rows = fx.get_all("Company", fields=["name"], order_by="name asc", limit=1) if fx.db.exists("DocType", "Company") else []
+    return rows[0]["name"] if rows else None
+
+
 def _make_project(brief, kind):
     """Creates the Project and its Tasks on the tenant site. Runs only after the owner tapped Approve (the Sticks
-    plugin marks accept as a write). Returns the Project name, or None when this site has no Projects module."""
+    plugin marks accept as a write). Returns the Project name, or None when this site has no Projects module, no
+    Company to book it to, or the project could not be saved (logged): the accept is kept either way, and the brief's
+    name tells the Stick whether a project exists. A Project needs a Company (2026-12-18: without one every accept
+    failed and no project was ever made)."""
     if not fx.db.exists("DocType", "Project"):
         return None
+    company = _company()
+    if not company:
+        fx.log_error("tender project", "No Company on this site, so no project was made")
+        return None
     project, tasks = project_docs(brief, kind)
-    doc = fx.get_doc(project).insert(ignore_permissions=True)
+    try:
+        doc = fx.get_doc(dict(project, company=company)).insert(ignore_permissions=True)
+    except Exception:
+        fx.log_error("tender project", fx.get_traceback())
+        return None
     for t in tasks:
-        fx.get_doc(dict(t, project=doc.name)).insert(ignore_permissions=True)
+        try:
+            fx.get_doc(dict(t, project=doc.name, company=company)).insert(ignore_permissions=True)
+        except Exception:  # one bad task does not lose the project or the others
+            fx.log_error("tender project task", fx.get_traceback())
     return doc.name
 
 
