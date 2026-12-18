@@ -38,6 +38,30 @@ _pulsar = _stub("pulsar")
 sys.modules["pulsar.sdk_fx_v16"] = FX
 _pulsar.sdk_fx_v16 = FX
 _pulsar.connector_access = _stub("pulsar.connector_access", stick_requester=lambda user: STICK["user"])
+
+
+class _Refused(Exception):
+    pass
+
+
+SPACES = {"mine": {}, "other": {}}  # the businesses the signed-in person manages; "locked" is not one of them
+_HOME = FX.db.defaults
+
+
+@__import__("contextlib").contextmanager
+def _entered(space, write=False):
+    if space not in SPACES:
+        raise _Refused("You do not manage that space.")
+    if write and space == "other" and SPACES.get("read_only"):
+        raise _Refused("That space is read only for now.")
+    FX.db.defaults = SPACES[space]  # each business's own rows
+    try:
+        yield space
+    finally:
+        FX.db.defaults = _HOME
+
+
+_pulsar.space_calls = _stub("pulsar.space_calls", entered=_entered, SpaceRefused=_Refused)
 REGISTERED = []
 _pulsar.sdk_cmds_v16 = _stub("pulsar.sdk_cmds_v16", fn=lambda path, *a, **k: REGISTERED.append((path, k)))
 
@@ -77,6 +101,34 @@ class Tenders(unittest.TestCase):
     def test_filters_keep_national_and_drop_closed(self):
         got = [i["slug"] for i in m.matches(ITEMS, {"categories": ["construction"], "provinces": ["Limpopo"]})]
         self.assertEqual(got, ["a", "c"])
+
+    def test_each_space_keeps_its_own_picks(self):
+        for v in SPACES.values():
+            v.clear()
+        got = m.tender_prefs_set(categories=["Construction"], space="other")
+        self.assertEqual((got["status"], got["space"]), ("saved", "other"))
+        m.tender_prefs_set(provinces=["Gauteng"])
+        self.assertEqual(m.tender_prefs_get(space="other")["prefs"]["categories"], ["Construction"])
+        self.assertEqual(m.tender_prefs_get()["prefs"]["provinces"], ["Gauteng"])
+        self.assertNotIn("space", m.tender_prefs_get())
+        self.assertNotIn("sticks_tender_prefs", SPACES["mine"])
+        self.assertEqual(json.loads(SPACES["other"]["sticks_tender_prefs"])["categories"], ["Construction"])
+        self.assertIs(FX.db.defaults, _HOME)  # back in the signed-in business afterwards
+
+    def test_a_space_the_person_does_not_manage_is_refused(self):
+        got = m.tender_prefs_set(categories=["Construction"], space="locked")
+        self.assertEqual(got, {"status": "error", "message": "You do not manage that space."})
+        self.assertEqual(m.tender_prefs_get(space="locked")["status"], "error")
+        SPACES["read_only"] = True
+        try:
+            self.assertEqual(m.tender_prefs_set(categories=["X"], space="other")["status"], "error")
+        finally:
+            del SPACES["read_only"]
+        self.assertIs(FX.db.defaults, _HOME)
+
+    def test_a_stick_cannot_set_prefs_in_any_space(self):
+        STICK["user"] = "owner@example.test"
+        self.assertEqual(m.tender_prefs_set(categories=["Construction"], space="other")["status"], "error")
 
     def test_empty_prefs_match_all_open_and_skip_answered(self):
         self.assertEqual([i["slug"] for i in m.matches(ITEMS, {}, {"a": "decline"})], ["b", "c"])

@@ -24,6 +24,7 @@ Ray's rules carried here:
   the owner's Approve (Ray 2026-12-07).
 """
 
+import contextlib
 import datetime as _dt
 import inspect as _inspect
 import json
@@ -343,20 +344,40 @@ def choices(items):
     return {"categories": sorted(cats, key=lambda c: (-cats[c], c)), "provinces": sorted(provs)}
 
 
+def _enter_space(stack, space, write=False):
+    """Work in the picked space (Ray 2026-12-18: "in tender settings i can make filters for each tenant"): space is
+    the key of a business the person manages, from Pulsar's api.sticks.spaces. Pulsar checks they may work there
+    (pulsar.space_calls) and the picks are kept in that business's own rows. No space: the signed-in business."""
+    if not str(space or "").strip():
+        return None
+    try:
+        from pulsar import space_calls
+    except ImportError:  # a Pulsar without spaces
+        raise TenderError("You do not manage that space.") from None
+    try:
+        return stack.enter_context(space_calls.entered(space, write=write))
+    except space_calls.SpaceRefused as e:
+        raise TenderError(str(e)) from None
+
+
 @_tender_friendly
-def tender_prefs_get(kind="tender"):
+def tender_prefs_get(kind="tender", space=None):
     """The saved picks, and the choices the sheet offers (empty when the list is not set up or cannot load)."""
     _signed_in()
     kind = _kind(kind)
+    with contextlib.ExitStack() as stack:
+        key = _enter_space(stack, space)
+        prefs = _get_json("sticks_%s_prefs" % kind, {})
     try:
         offered = choices(_feed(kind))
     except Exception:
         offered = {"categories": [], "provinces": []}
-    return {"kind": kind, "prefs": _get_json("sticks_%s_prefs" % kind, {}), "choices": offered}
+    out = {"kind": kind, "prefs": prefs, "choices": offered}
+    return dict(out, space=key) if key else out
 
 
 @_tender_friendly
-def tender_prefs_set(kind="tender", categories=None, provinces=None, keywords=None):
+def tender_prefs_set(kind="tender", categories=None, provinces=None, keywords=None, space=None):
     """Only the person sets preferences, on their screen; a Stick may not."""
     user = _signed_in()
     if _stick_requester(user) is not None:
@@ -364,8 +385,11 @@ def tender_prefs_set(kind="tender", categories=None, provinces=None, keywords=No
     kind = _kind(kind)
     prefs = {"categories": _clean_list(categories), "provinces": _clean_list(provinces),
              "keywords": _clean_list(keywords)}
-    fx.db.set_default("sticks_%s_prefs" % kind, json.dumps(prefs))
-    return {"status": "saved", "kind": kind, "prefs": prefs}
+    with contextlib.ExitStack() as stack:
+        key = _enter_space(stack, space, write=True)
+        fx.db.set_default("sticks_%s_prefs" % kind, json.dumps(prefs))
+    out = {"status": "saved", "kind": kind, "prefs": prefs}
+    return dict(out, space=key) if key else out
 
 
 def _days_left(item, today):
@@ -577,9 +601,9 @@ def tender_compliance_upload(key, name, content):
 
 
 _CMDS = [
-    ("api.sticks.tenders.prefs_get", tender_prefs_get, [("kind", "tender")], None),
+    ("api.sticks.tenders.prefs_get", tender_prefs_get, [("kind", "tender"), ("space", None)], None),
     ("api.sticks.tenders.prefs_set", tender_prefs_set, [("kind", "tender"), ("categories", None), ("provinces", None),
-                                                        ("keywords", None)], ("POST",)),
+                                                        ("keywords", None), ("space", None)], ("POST",)),
     ("api.sticks.tenders.matches", tender_matches, [("kind", "tender")], None),
     ("api.sticks.tenders.compliance_get", tender_compliance_get, [], None),
     ("api.sticks.tenders.compliance_set", tender_compliance_set, [("documents", _R)], ("POST",)),
