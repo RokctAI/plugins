@@ -503,20 +503,49 @@ def tender_answer(slug, answer, kind="tender"):
         fx.db.set_default("sticks_%s_feedback" % kind, json.dumps(feedback))
     if answer == "accept" and item is None:
         raise TenderError("That %s is no longer listed." % kind)
-    profile, today = (_compliance(), _today()) if item and answer == "accept" else (None, None)
-    brief = project_brief(item, profile, today) if profile is not None else None
-    if brief:
-        brief["compliance_gaps"] = compliance_gaps(item, profile, today)
-    name = _make_project(brief, kind) if brief else None
-    answers[slug] = answer
+    if answer == "decline":
+        answers[slug] = answer
+        fx.db.set_default("sticks_%s_answers" % kind, json.dumps(answers))
+        return {"status": "declined", "project": None}
+    return {"status": "accepted", "project": _open_project(item, slug, kind)}
+
+
+def _open_project(item, slug, kind):
+    """Records the accept and opens its Project with the platform's tasks. Returns the brief, whose name is the
+    Project's (None when no project could be made: the accept is kept either way)."""
+    profile, today = _compliance(), _today()
+    brief = project_brief(item, profile, today)
+    brief["compliance_gaps"] = compliance_gaps(item, profile, today)
+    name = _make_project(brief, kind)
+    answers = _get_json("sticks_%s_answers" % kind, {})
+    answers[slug] = "accept"
     fx.db.set_default("sticks_%s_answers" % kind, json.dumps(answers))
-    if brief:
-        brief["name"] = name
-        if name:
-            projects = _get_json("sticks_%s_projects" % kind, {})
-            projects[slug] = name
-            fx.db.set_default("sticks_%s_projects" % kind, json.dumps(projects))
-    return {"status": answer + "ed", "project": brief}
+    brief["name"] = name
+    if name:
+        projects = _get_json("sticks_%s_projects" % kind, {})
+        projects[slug] = name
+        fx.db.set_default("sticks_%s_projects" % kind, json.dumps(projects))
+    return brief
+
+
+@_tender_friendly
+def tender_open_project(slug, kind="tender"):
+    """Opens the project of a tender or grant the owner accepted earlier but that has none (Ray 2026-12-18: "all
+    tenders and grants I accepted"). Accepts made before 2026-12-18 failed and made no project; the engine keeps
+    each accept and sends it here once. Safe to call again: a project that exists is kept, a declined one is
+    refused, and feedback is not counted twice. One that has left the feed (closed) answers gone."""
+    _signed_in()
+    kind = _kind(kind)
+    if _get_json("sticks_%s_answers" % kind, {}).get(slug) == "decline":
+        raise TenderError("That %s was declined." % kind)
+    have = _get_json("sticks_%s_projects" % kind, {}).get(slug)
+    if have and fx.db.exists("Project", have):
+        return {"status": "already", "name": have}
+    item = next((i for i in _feed(kind) if i.get("slug") == slug), None)
+    if item is None:
+        return {"status": "gone", "name": None}
+    brief = _open_project(item, slug, kind)
+    return {"status": "opened" if brief["name"] else "no_project", "name": brief["name"], "title": brief.get("title")}
 
 
 def tender_submitted(slug, reference, kind="tender"):
@@ -722,6 +751,7 @@ _CMDS = [
     ("api.sticks.tenders.compliance_upload", tender_compliance_upload, [("key", _R), ("name", _R), ("content", _R)], ("POST",)),
     ("api.sticks.tenders.answer", tender_answer, [("slug", _R), ("answer", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.submitted", tender_submitted, [("slug", _R), ("reference", _R), ("kind", "tender")], None),
+    ("api.sticks.tenders.open_project", tender_open_project, [("slug", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.plan", tender_plan, [("slug", _R), ("tasks", _R), ("kind", "tender")], ("POST",)),
 ]
 
