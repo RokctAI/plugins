@@ -814,5 +814,13 @@ _CMDS = [
 # Imported last: importing sdk_cmds_v16 loads every SDK and plugin cmds.py.
 from pulsar import sdk_cmds_v16 as sc  # noqa: E402
 
+# The picks calls name a space (pulsar.space_calls): they answer at the platform address too, where the platform
+# administrator picks one of the businesses he links (Ray 2026-12-19).
+_SPACE_CALLS = {"api.sticks.tenders.prefs_get", "api.sticks.tenders.prefs_set"}
+
 for _path, _fn, _params, _methods in _CMDS:
-    sc.fn(_path, _params, _fn, guest=False, methods=_methods or ("GET", "POST"))
+    _kw = {"spaces": True} if _path in _SPACE_CALLS else {}
+    try:
+        sc.fn(_path, _params, _fn, guest=False, methods=_methods or ("GET", "POST"), **_kw)
+    except TypeError:  # a Pulsar core from before spaces=True
+        sc.fn(_path, _params, _fn, guest=False, methods=_methods or ("GET", "POST"))
