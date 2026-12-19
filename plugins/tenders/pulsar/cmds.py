@@ -132,11 +132,13 @@ def document_tasks(item, profile, today, deadline=None):
     return tasks
 
 
-def project_brief(item, profile=None, today=None):
+def project_brief(item, profile=None, today=None, kind="tender"):
     """What an accepted tender or grant becomes: a project with a deadline, a briefing reminder, a task for each
     document still to get ready (when the owner's documents are given) and the listing's documents. The Stick plans
     the rest of the tasks after accept (Ray 2026-12-18: the fixed "Check compliance" and "Prepare and submit the
-    pack" tasks are gone)."""
+    pack" tasks are gone). The documents to get ready are a tender's only: a grant's listing names no papers, and
+    the tender ones (SARS, CSD, B-BBEE, CIDB) are not what a grant asks for (Ray 2026-12-19: a grant's project showed
+    "what is needed for tenders"), so the Stick reads the grant's page and plans its tasks."""
     deadline = item.get("closing_date") or item.get("deadline")
     if not re.match(r"^\d{4}-\d{2}-\d{2}", str(deadline or "")):
         deadline = None
@@ -145,7 +147,7 @@ def project_brief(item, profile=None, today=None):
         must = str(item.get("is_it_compulsory", "")).lower() == "yes"
         tasks.append({"title": ("Attend compulsory briefing" if must else "Attend briefing"),
                       "when": item.get("briefing_date_and_time"), "where": item.get("briefing_venue")})
-    if profile is not None:
+    if profile is not None and _kind(kind) == "tender":
         tasks.extend(document_tasks(item, profile, today or "", deadline))
     return {"title": str(item.get("title", "")).replace("Tender Opportunity: ", "").replace("Grant Opportunity: ", ""),
             "deadline": deadline, "link": item.get("direct_link") or item.get("applying_link"),
@@ -270,10 +272,12 @@ def _read_text(name, data):
         return ""
 
 
-def compliance_gaps(item, profile, today):
-    """Step 4: what the owner is missing for one tender or grant, as short lines. CIDB counts only for
-    construction. A document that lapses before the closing date (or is already lapsed) counts as missing.
-    Empty list means ready."""
+def compliance_gaps(item, profile, today, kind="tender"):
+    """Step 4: what the owner is missing for one tender, as short lines. CIDB counts only for construction. A
+    document that lapses before the closing date (or is already lapsed) counts as missing. Empty list means ready.
+    A grant has none: these are tender papers, and a grant's listing names none of its own (Ray 2026-12-19)."""
+    if _kind(kind) != "tender":
+        return []
     deadline = item.get("closing_date") or item.get("deadline")
     deadline = str(deadline)[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", str(deadline or "")) else None
     gaps = []
@@ -455,10 +459,38 @@ def ranked(found, feedback, today):
     return [t[2] for t in out]
 
 
+GRANT_TIDY_FLAG = "sticks_grant_document_tasks_tidied"
+
+
+def _tidy_grant_projects():
+    """Grant projects opened before 2026-12-19 got the tender papers as "Get <document> ready" tasks. Once per
+    business, each such task that is still open on a grant's project is set to Cancelled: the record stays, and the
+    app leaves cancelled tasks out. A task the owner or a Stick moved on (Working, Completed) is left alone. Returns
+    how many were cancelled."""
+    if fx.db.get_default(GRANT_TIDY_FLAG) or not fx.db.exists("DocType", "Task"):
+        return 0
+    projects = [p for p in _get_json("sticks_grant_projects", {}).values() if p]
+    subjects = ["Get %s ready" % label for _key, label in COMPLIANCE_DOCS]
+    done = 0
+    if projects:
+        rows = fx.get_all("Task", filters={"project": ["in", projects], "subject": ["in", subjects], "status": "Open"},
+                          fields=["name"])
+        for r in rows:
+            fx.db.set_value("Task", r["name"], "status", "Cancelled")
+            done += 1
+    fx.db.set_default(GRANT_TIDY_FLAG, "1")
+    return done
+
+
 @_tender_friendly
 def tender_matches(kind="tender"):
     _signed_in()
     kind = _kind(kind)
+    if kind == "grant":
+        try:
+            _tidy_grant_projects()
+        except Exception:  # tidying never stops the look
+            fx.log_error("grant project tidy", fx.get_traceback())
     prefs = _get_json("sticks_%s_prefs" % kind, None)
     if prefs is None:
         return {"kind": kind, "matches": [], "message": "Choose what to look for first."}
@@ -467,7 +499,7 @@ def tender_matches(kind="tender"):
     numbers = set(_get_json("sticks_%s_declined_numbers" % kind, []))
     fresh = [i for i in _feed(kind) if str(i.get("tender_number") or "").strip().lower() not in numbers]
     found = ranked(matches(fresh, prefs, answered), _get_json("sticks_%s_feedback" % kind, {}), today)
-    shown = [dict(it, compliance_gaps=compliance_gaps(it, profile, today)) for it in found[:MAX_MATCHES]]
+    shown = [dict(it, compliance_gaps=compliance_gaps(it, profile, today, kind)) for it in found[:MAX_MATCHES]]
     return {"kind": kind, "matches": shown, "more": max(0, len(found) - MAX_MATCHES)}
 
 
@@ -538,8 +570,8 @@ def _open_project(item, slug, kind):
     """Records the accept and opens its Project with the platform's tasks. Returns the brief, whose name is the
     Project's (None when no project could be made: the accept is kept either way)."""
     profile, today = _compliance(), _today()
-    brief = project_brief(item, profile, today)
-    brief["compliance_gaps"] = compliance_gaps(item, profile, today)
+    brief = project_brief(item, profile, today, kind)
+    brief["compliance_gaps"] = compliance_gaps(item, profile, today, kind)
     name = _make_project(brief, kind)
     answers = _get_json("sticks_%s_answers" % kind, {})
     answers[slug] = "accept"
