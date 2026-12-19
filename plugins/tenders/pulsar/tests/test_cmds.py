@@ -179,6 +179,40 @@ class Tenders(unittest.TestCase):
         self.assertEqual({t["when"] for t in tasks}, {"2026-12-05"})
         self.assertIsNone(m.document_tasks(ITEMS[1], {}, "2026-12-01")[0]["when"])
 
+    def test_a_grant_gets_no_tender_papers(self):
+        # Ray 2026-12-19: a grant's project listed tax clearance, CSD and B-BBEE, "what is needed for tenders".
+        grant = {"slug": "g", "title": "Grant Opportunity: Research partnership", "deadline": "2026-12-17",
+                 "category": "General", "applying_link": "https://grants.example.test/call"}
+        b = m.project_brief(grant, m._clean_compliance({}), "2026-12-01", "grant")
+        self.assertEqual((b["title"], b["deadline"], b["tasks"]), ("Research partnership", "2026-12-17", []))
+        self.assertEqual(m.compliance_gaps(grant, m._clean_compliance({}), "2026-12-01", "grant"), [])
+        self.assertTrue(m.compliance_gaps(ITEMS[1], m._clean_compliance({}), "2026-12-01"))  # a tender still has them
+
+    def test_grant_projects_lose_their_tender_paper_tasks_once(self):
+        FX.db.defaults["sticks_grant_projects"] = json.dumps({"g": "PROJ-1", "h": None})
+        tasks = [{"name": "T1", "project": "PROJ-1", "subject": "Get CSD registration ready", "status": "Open"},
+                 {"name": "T2", "project": "PROJ-1", "subject": "Get CSD registration ready", "status": "Working"},
+                 {"name": "T3", "project": "PROJ-1", "subject": "Write the application", "status": "Open"},
+                 {"name": "T4", "project": "PROJ-9", "subject": "Get CSD registration ready", "status": "Open"}]
+
+        def get_all(doctype, filters=None, **_):
+            f = filters or {}
+            return [{"name": t["name"]} for t in tasks if t["project"] in f["project"][1] and t["subject"] in f["subject"][1]
+                    and t["status"] == f["status"]]
+
+        def set_value(doctype, name, field, value):
+            next(t for t in tasks if t["name"] == name)[field] = value
+        old = (FX.db.exists, getattr(FX, "get_all", None), getattr(FX.db, "set_value", None))
+        FX.db.exists = lambda doctype, name=None: doctype == "DocType" and name == "Task"
+        FX.get_all, FX.db.set_value = get_all, set_value
+        self.addCleanup(lambda: (setattr(FX.db, "exists", old[0]), setattr(FX, "get_all", old[1]),
+                                 setattr(FX.db, "set_value", old[2])))
+        self.assertEqual(m._tidy_grant_projects(), 1)
+        self.assertEqual([t["status"] for t in tasks], ["Cancelled", "Working", "Open", "Open"])
+        tasks[1]["status"] = "Open"
+        self.assertEqual(m._tidy_grant_projects(), 0)  # once per business
+        self.assertEqual(tasks[1]["status"], "Open")
+
     def test_a_document_task_becomes_a_task_with_its_reason(self):
         b = m.project_brief(ITEMS[1], m._clean_compliance({}), "2026-12-01")
         _project, tasks = m.project_docs(b)
