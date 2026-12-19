@@ -6,6 +6,9 @@ export const tools = [
     description: "List example items.",
     input_schema: { type: "object", properties: {} },
     write: false,
-    run: async (_input: unknown, ctx: { connection: Record<string, unknown> }) => ({ items: [], connected: !!ctx.connection }),
+    run: async (
+      _input: unknown,
+      ctx: { connection: Record<string, unknown> },
+    ) => ({ items: [], connected: !!ctx.connection }),
   },
 ];
