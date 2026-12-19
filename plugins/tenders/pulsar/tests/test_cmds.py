@@ -93,8 +93,9 @@ class Tenders(unittest.TestCase):
     def test_cmds_keep_their_names_and_writes_are_post(self):
         names = {p: k["methods"] for p, k in REGISTERED}
         self.assertEqual(set(names), {"api.sticks.tenders." + n for n in (
-            "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted")})
-        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer"):
+            "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted",
+            "plan", "open_project")})
+        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
 
@@ -156,6 +157,32 @@ class Tenders(unittest.TestCase):
         self.assertTrue(any("before the closing date" in g for g in gaps))
         self.assertTrue(any("expired on 2026-11-01" in g for g in gaps))
         self.assertFalse(any("CIDB" in g for g in m.compliance_gaps(ITEMS[1], profile, "2026-12-01")))
+
+    def test_platform_tasks_are_the_briefing_and_documents_to_get_ready(self):
+        profile = m._clean_compliance({"tax_clearance": {"held": True, "expires": "2026-12-05", "file_id": "f1"},
+                                       "csd": {"held": True, "file_id": "f2"},
+                                       "bbbee": {"held": True, "expires": "2027-06-01"}})
+        b = m.project_brief(ITEMS[0], profile, "2026-12-01")
+        titles = [t["title"] for t in b["tasks"]]
+        self.assertEqual(titles, ["Attend compulsory briefing", "Get Tax clearance (SARS tax compliance PIN) ready",
+                                  "Get B-BBEE certificate or affidavit ready", "Get CIDB grading ready"])
+        why = {t["document"]: t["where"] for t in b["tasks"][1:]}
+        self.assertIn("before the closing date", why["tax_clearance"])
+        self.assertIn("No copy uploaded", why["bbbee"])
+        self.assertEqual(why["cidb"], "Not on file yet.")
+        self.assertEqual({t["when"] for t in b["tasks"][1:]}, {"2026-12-03"})  # a week before the 10th
+        self.assertFalse(any("Check compliance" in t or "submit the pack" in t for t in titles))
+
+    def test_document_tasks_skip_cidb_off_construction_and_fall_back_to_the_deadline(self):
+        tasks = m.document_tasks(ITEMS[1], m._clean_compliance({}), "2026-12-01", "2026-12-05")
+        self.assertEqual([t["document"] for t in tasks], ["tax_clearance", "csd", "bbbee"])
+        self.assertEqual({t["when"] for t in tasks}, {"2026-12-05"})
+        self.assertIsNone(m.document_tasks(ITEMS[1], {}, "2026-12-01")[0]["when"])
+
+    def test_a_document_task_becomes_a_task_with_its_reason(self):
+        b = m.project_brief(ITEMS[1], m._clean_compliance({}), "2026-12-01")
+        _project, tasks = m.project_docs(b)
+        self.assertEqual(tasks[0]["description"], "Not on file yet.")
 
     def test_project_docs_from_brief(self):
         project, tasks = m.project_docs(m.project_brief(ITEMS[0]))
@@ -222,6 +249,104 @@ class Tenders(unittest.TestCase):
         self.assertEqual(m.tender_submitted("a", "REF1")["submission"]["reference"], "REF1")
         self.assertEqual(m.tender_submitted("a", "REF2")["status"], "already")
         self.assertEqual(json.loads(FX.db.defaults["sticks_tender_answers"]), {"a": "accept"})
+
+    def _site(self, companies=(), default=None, fail=()):
+        """A fake site with the Project doctype: records each insert; doctypes in `fail` refuse to save."""
+        saved = []
+
+        class Doc(dict):
+            def insert(self, **_):
+                if self["doctype"] in fail:
+                    raise ValueError("refused")
+                self["name"] = self.get("name") or "%s-%d" % (self["doctype"], len(saved) + 1)
+                saved.append(dict(self))
+                return types.SimpleNamespace(name=self["name"])
+
+        old = (FX.db.exists, getattr(FX.db, "get_single_value", None), getattr(FX, "get_all", None), getattr(FX, "get_doc", None))
+        FX.db.exists = lambda doctype, name=None: name in ("Project", "Task", "Company") if doctype == "DocType" else False
+        FX.db.get_single_value = lambda doctype, field: default if (doctype, field) == ("Global Defaults", "default_company") else None
+        FX.get_all = lambda doctype, **k: [{"name": c} for c in sorted(companies)][:k.get("limit") or None] if doctype == "Company" else []
+        FX.get_doc = lambda d: Doc(d)
+
+        def restore():
+            FX.db.exists, FX.db.get_single_value, FX.get_all, FX.get_doc = old
+        self.addCleanup(restore)
+        return saved
+
+    def test_accept_books_the_project_to_the_default_company(self):
+        saved = self._site(companies=["Zeta", "Acme"], default="Zeta")
+        out = m.tender_answer("a", "accept")
+        self.assertEqual(out["project"]["name"], "Project-1")
+        self.assertEqual({d["company"] for d in saved}, {"Zeta"})
+        self.assertEqual([d["doctype"] for d in saved][:2], ["Project", "Task"])
+        self.assertTrue(all(d.get("project") == "Project-1" for d in saved[1:]))
+
+    def test_accept_falls_back_to_the_first_company(self):
+        saved = self._site(companies=["Zeta", "Acme"])
+        m.tender_answer("a", "accept")
+        self.assertEqual(saved[0]["company"], "Acme")
+
+    def test_no_company_means_no_project_but_the_accept_is_kept(self):
+        saved = self._site()
+        out = m.tender_answer("a", "accept")
+        self.assertEqual((out["status"], out["project"]["name"], saved), ("accepted", None, []))
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_answers"]), {"a": "accept"})
+
+    def test_a_project_that_will_not_save_still_keeps_the_accept(self):
+        self._site(companies=["Acme"], fail=("Project",))
+        out = m.tender_answer("a", "accept")
+        self.assertEqual((out["status"], out["project"]["name"]), ("accepted", None))
+
+    def test_a_task_that_will_not_save_keeps_the_project(self):
+        saved = self._site(companies=["Acme"], fail=("Task",))
+        self.assertEqual(m.tender_answer("a", "accept")["project"]["name"], "Project-1")
+        self.assertEqual([d["doctype"] for d in saved], ["Project"])
+
+    def test_accept_remembers_the_project_for_planning(self):
+        self._site(companies=["Acme"])
+        m.tender_answer("a", "accept")
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_projects"]), {"a": "Project-1"})
+
+    def test_plan_needs_an_accepted_tender_with_a_project(self):
+        self.assertIn("Only an accepted", m.tender_plan("a", [{"subject": "Price it"}])["message"])
+        self._site()  # no company, so the accept makes no project
+        m.tender_answer("a", "accept")
+        self.assertIn("no project", m.tender_plan("a", [{"subject": "Price it"}])["message"])
+
+    def test_an_earlier_accept_gets_its_project_once(self):
+        saved = self._site(companies=["Acme"])
+        FX.db.defaults["sticks_tender_feedback"] = json.dumps({"construction": {"accept": 1}})
+        FX.db.exists = lambda doctype, name=None: (name in ("Project", "Task", "Company") if doctype == "DocType"
+                                                   else (doctype, name) == ("Project", "Project-1") and bool(saved))
+        opened = m.tender_open_project("a")
+        self.assertEqual((opened["status"], opened["name"]), ("opened", "Project-1"))
+        self.assertTrue(opened["title"])
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_answers"]), {"a": "accept"})
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_projects"]), {"a": "Project-1"})
+        self.assertEqual(m.tender_open_project("a"), {"status": "already", "name": "Project-1"})
+        self.assertEqual(len([d for d in saved if d["doctype"] == "Project"]), 1)
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_feedback"]), {"construction": {"accept": 1}})
+
+    def test_open_project_refuses_a_decline_and_says_gone_when_closed(self):
+        self._site(companies=["Acme"])
+        m.tender_answer("b", "decline")
+        self.assertIn("declined", m.tender_open_project("b")["message"])
+        self.assertEqual(m.tender_open_project("gone-slug"), {"status": "gone", "name": None})
+
+    def test_open_project_keeps_the_accept_when_no_project_can_be_made(self):
+        self._site()  # no company
+        self.assertEqual(m.tender_open_project("a")["status"], "no_project")
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_answers"]), {"a": "accept"})
+
+    def test_plan_items_are_cleaned(self):
+        items = m._plan_items('[{"id": "f", "subject": " Fill SBD 1 ", "due": "2026-12-05T10:00", "weight": 4},'
+                              ' {"subject": ""}, "x", {"subject": "Price it", "depends_on": ["f", {"x": 1}], "weight": 5}]')
+        self.assertEqual([(i["id"], i["subject"], i["due"], i["weight"], i["depends_on"]) for i in items],
+                         [("f", "Fill SBD 1", "2026-12-05", None, []), ("4", "Price it", None, 5, ["f"])])
+        for bad in ([], "nope", [{"subject": " "}]):
+            with self.assertRaises(m.TenderError):
+                m._plan_items(bad)
+        self.assertEqual(len(m._plan_items([{"subject": "t%d" % i} for i in range(50)])), m.MAX_PLAN_TASKS)
 
     def test_feed_defaults_to_public_registry(self):
         FX.conf.clear()
