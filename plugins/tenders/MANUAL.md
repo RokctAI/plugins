@@ -1,7 +1,7 @@
 # Tenders and grants: manual steps
 
 No platform key and no sign-in. The owner picks what to look for on their own screen. An account that manages
-more than one business picks the space at the top of that screen first: each business keeps its own picks
+more than one business picks the space at the top of that screen first: each business keeps its own picks and its own documents
 (Pulsar checks the account manages it).
 
 1. Set the site config values `opportunities_tenders_url` and `opportunities_grants_url` to the published

@@ -98,6 +98,9 @@ class Tenders(unittest.TestCase):
         for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
+        named = {p for p, k in REGISTERED if k.get("spaces")}  # answer at the platform address, for a picked business
+        self.assertEqual(named, {"api.sticks.tenders." + n for n in (
+            "prefs_get", "prefs_set", "compliance_get", "compliance_set", "compliance_upload")})
 
     def test_filters_keep_national_and_drop_closed(self):
         got = [i["slug"] for i in m.matches(ITEMS, {"categories": ["construction"], "provinces": ["Limpopo"]})]
@@ -429,6 +432,39 @@ class ComplianceUploadTest(unittest.TestCase):
         # Saving the sheet with the same name keeps the stored file.
         m.tender_compliance_set({"tax_clearance": {"held": True, "file": "Tax 2026.pdf"}})
         self.assertEqual(m._compliance()["tax_clearance"]["file_id"], "F-1")
+
+    def test_each_space_keeps_its_own_documents(self):
+        for v in SPACES.values():
+            v.clear()
+        r = m.tender_compliance_upload("tax_clearance", "Acme tax.pdf", self.b64, space="other")
+        self.assertEqual((r["status"], r["space"]), ("saved", "other"))
+        self.assertIn("sticks_tender_compliance", SPACES["other"])
+        self.assertNotIn("sticks_tender_compliance", FX.db.defaults)  # the signed-in business has none
+        self.assertFalse(m.tender_compliance_get()["documents"]["tax_clearance"]["held"])
+        got = m.tender_compliance_get(space="other")
+        self.assertEqual((got["space"], got["documents"]["tax_clearance"]["file_id"]), ("other", "F-1"))
+        self.assertNotIn("space", m.tender_compliance_get())
+        saved = m.tender_compliance_set({"bbbee": {"held": True}}, space="other")
+        self.assertEqual((saved["status"], saved["space"]), ("saved", "other"))
+        self.assertTrue(m.tender_compliance_get(space="other")["documents"]["bbbee"]["held"])
+        self.assertNotIn("sticks_tender_compliance", FX.db.defaults)
+        self.assertIs(FX.db.defaults, _HOME)
+
+    def test_documents_of_a_space_not_managed_are_refused(self):
+        self.assertEqual(m.tender_compliance_get(space="locked")["status"], "error")
+        self.assertEqual(m.tender_compliance_set({"bbbee": {"held": True}}, space="locked")["status"], "error")
+        self.assertEqual(m.tender_compliance_upload("tax_clearance", "x.pdf", self.b64, space="locked")["status"], "error")
+        self.assertEqual(self.saved, [])  # no file was kept anywhere
+        SPACES["read_only"] = True
+        try:
+            self.assertEqual(m.tender_compliance_set({"bbbee": {"held": True}}, space="other")["status"], "error")
+            self.assertEqual(m.tender_compliance_upload("tax_clearance", "x.pdf", self.b64, space="other")["status"], "error")
+            self.assertIn("documents", m.tender_compliance_get(space="other"))  # reading a read-only business still works
+        finally:
+            del SPACES["read_only"]
+        STICK["user"] = "stick"
+        self.assertEqual(m.tender_compliance_set({"bbbee": {"held": True}}, space="other")["status"], "error")
+        self.assertIs(FX.db.defaults, _HOME)
 
     def test_upload_refuses_sticks_and_other_types(self):
         self.assertEqual(m.tender_compliance_upload("tax_clearance", "x.exe", self.b64)["status"], "error")
