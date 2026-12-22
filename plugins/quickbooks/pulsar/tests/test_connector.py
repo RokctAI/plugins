@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest import mock
 
-from cmds import connect, refresh, status
+from cmds import accounts, connect, refresh, status
 
 
 class ConnectTest(unittest.TestCase):
@@ -32,6 +32,11 @@ class RefreshTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(ValueError):
                 refresh({"refresh_token": "r", "realm_id": "1"}, post=mock.Mock())
+
+
+class EndTest(unittest.TestCase):
+    def test_names_the_company(self):
+        self.assertEqual(accounts({"realm_id": "123"}, None), ["123"])
 
 
 if __name__ == "__main__":

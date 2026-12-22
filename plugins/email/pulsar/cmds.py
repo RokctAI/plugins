@@ -55,6 +55,7 @@ from pulsar import sdk_fx_v16 as fx
 from pulsar import connector_access
 
 STORE = "Sticks Email Account"  # password-store key only; no doctype, no rows of mail
+connector_access.keeps(STORE)  # a person's mailbox login goes with their account
 TIMEOUT = 20
 MAX_LIMIT = 25
 BODY_CHARS = 20000

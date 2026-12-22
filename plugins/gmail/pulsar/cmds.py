@@ -23,6 +23,7 @@ OAUTH = {
     "client_env": "GOOGLE_OAUTH",
     "params": {'access_type': 'offline', 'prompt': 'consent', 'include_granted_scopes': 'true'},
     "pkce": True,
+    "revoke": {"url": "https://oauth2.googleapis.com/revoke"},
 }
 
 
@@ -36,6 +37,13 @@ def connect(user_fields: dict) -> dict:
         "refresh_token": user_fields["refresh_token"],
         "expires_at": user_fields.get("expires_at"),
     }
+
+
+def accounts(connection: dict, get) -> list:
+    """Whose Google account this is. Google ends all of an account's access to our client at once, so core asks for
+    that only when nobody else has the same account connected. `get(url, token)` is core's."""
+    me = get("https://gmail.googleapis.com/gmail/v1/users/me/profile", connection["access_token"])
+    return [me["emailAddress"]]
 
 
 def refresh(connection: dict, post=None) -> dict:

@@ -1,8 +1,10 @@
+import base64
+import json
 import os
 import unittest
 from unittest import mock
 
-from cmds import connect, refresh, status
+from cmds import accounts, connect, refresh, status
 
 
 class ConnectTest(unittest.TestCase):
@@ -31,6 +33,17 @@ class RefreshTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(ValueError):
                 refresh({"refresh_token": "r", "tenant_id": "t1"}, post=mock.Mock())
+
+
+class EndTest(unittest.TestCase):
+    def test_names_the_login_and_the_organisation(self):
+        claims = base64.urlsafe_b64encode(json.dumps({"xero_userid": "u1"}).encode()).decode().rstrip("=")
+        self.assertEqual(accounts({"id_token": "h.%s.s" % claims, "tenant_id": "t1"}, None),
+                         ["login:u1", "organisation:t1"])
+
+    def test_without_a_new_sign_in_nobody_is_named(self):
+        with self.assertRaises(KeyError):
+            accounts({"tenant_id": "t1"}, None)
 
 
 if __name__ == "__main__":

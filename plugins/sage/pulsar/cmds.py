@@ -45,6 +45,7 @@ from pulsar import connector_access
 from pulsar.connector_access import stick_requester as _stick_requester
 
 STORE = "Sage Accounting Account"  # password-store key only
+connector_access.keeps(STORE)  # a person's Sage login goes with their account
 BASE = os.environ.get("SAGE_ZA_BASE_URL") or "https://resellers.accounting.sageone.co.za/api/2.0.0/"
 TIMEOUT = 25
 MAX_TOP = 100  # Sage returns at most 100 rows per list call

@@ -39,6 +39,13 @@ service. It stores the tenant's details on the **shared connection** in core,
 so every module (ERP, HRMS, CRM, Sticks) reads the same one. Pulsar only:
 Frappe is frozen and never gets plugin code.
 
+**When it ends.** A disconnect erases the connection, and deleting an account erases all of that person's (core
+`plugin_connections.py`). Nothing to write for that, unless the plugin keeps a login itself: then call
+`connector_access.keeps(STORE)`, with the person's name (`connector_access.kept_under`) as the entry's name. If the
+service can end an access, add `"revoke": {"url": ...}` to `OAUTH` (and `"json": True` if it wants a JSON body) and an
+`accounts(connection, get)` that names the service's own account. Core ends the access there only when nobody else has
+that account connected, since most services end everybody's at once.
+
 ## 4. Write the Sticks side
 
 `sticks/index.ts` exports `tools`. Each tool has `name`, `description`,

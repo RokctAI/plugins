@@ -29,6 +29,7 @@ for _name, _attrs in (
         mailbox_owner=lambda error_cls: "owner@example.test",
         stick_requester=lambda user: None,
         kept_under=lambda user: user,
+        keeps=lambda store: None,
     )),
 ):
     setattr(_pulsar, _name, _stub("pulsar." + _name, **_attrs))

@@ -24,6 +24,7 @@ OAUTH = {
     "client_env": "XERO",
     "token_auth": "basic",
     "pkce": True,
+    "revoke": {"url": "https://identity.xero.com/connect/revocation"},
 }
 CONNECTIONS_URL = "https://api.xero.com/connections"
 
@@ -55,6 +56,14 @@ def connect(user_fields: dict) -> dict:
         "tenant_id": user_fields["tenant_id"],
         "expires_at": user_fields.get("expires_at"),
     }
+
+
+def accounts(connection: dict, get) -> list:
+    """The Xero login (named in the id_token that comes with a new sign-in) and the organisation. Ending an access
+    ends every organisation that login shared with us, so core does it only when nobody else has either connected."""
+    claims = connection["id_token"].split(".")[1]
+    login = json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))["xero_userid"]
+    return ["login:" + login, "organisation:" + connection["tenant_id"]]
 
 
 def refresh(connection: dict, post=None) -> dict:
