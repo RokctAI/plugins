@@ -67,14 +67,15 @@ def _user():
         raise SageError("Please sign in first.")
     if _stick_requester(user) is not None:
         raise SageError("Only you can connect or disconnect Sage.")
-    return user
+    return connector_access.kept_under(user)
 
 
 def _owner():
     try:
-        return connector_access.mailbox_owner(SageError)
+        person = connector_access.mailbox_owner(SageError)
     except Exception as e:  # EmailError text is user-safe; reword for Sage
         raise SageError(str(e).replace("reads or sends mail", "uses Sage").replace("mailbox", "Sage account"))
+    return connector_access.kept_under(person)  # the name their Sage login is kept under
 
 
 def _load(user):

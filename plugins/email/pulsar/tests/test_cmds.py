@@ -28,6 +28,7 @@ for _name, _attrs in (
     ("connector_access", dict(
         mailbox_owner=lambda error_cls: "owner@example.test",
         stick_requester=lambda user: None,
+        kept_under=lambda user: user,
     )),
 ):
     setattr(_pulsar, _name, _stub("pulsar." + _name, **_attrs))
@@ -50,6 +51,24 @@ class EmailConnector(unittest.TestCase):
 
     def test_stick_requester_uses_shared_rule(self):
         self.assertIsNone(m._stick_requester("ray@juvo.app"))
+
+    def test_a_mailbox_is_kept_by_the_shared_rules_name(self):
+        """Core decides which name a person's connections are kept under (the platform's administrator has two)."""
+        kept = {}
+        fx = m.fx
+        with mock.patch.object(m.connector_access, "kept_under", lambda user: "kept:" + user), \
+                mock.patch.object(fx, "session", types.SimpleNamespace(user="owner@example.test")), \
+                mock.patch.object(fx, "set_password", lambda _s, who, field, value: kept.__setitem__((who, field), value)), \
+                mock.patch.object(fx, "get_password", lambda _s, who, field, **_k: kept.get((who, field))), \
+                mock.patch.object(m, "_imap"), mock.patch.object(m, "_smtp"):
+            self.assertEqual(m.connect("a@example.test", "pw")["status"], "connected")
+            self.assertEqual({who for who, _ in kept}, {"kept:owner@example.test"})
+            self.assertEqual(m.status()["email"], "a@example.test")
+            m._remember_unsubscribe("news@example.test", "email")
+            self.assertEqual([r["sender"] for r in m.unsubscribed()["unsubscribed"]], ["news@example.test"])
+            m.disconnect()
+            self.assertEqual(m.status(), {"status": "not_connected"})
+            self.assertEqual({who for who, _ in kept}, {"kept:owner@example.test"})
 
 
 class UnsubscribeGuard(unittest.TestCase):

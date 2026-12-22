@@ -150,13 +150,14 @@ def _smtp(cfg, password):
 
 
 def _user():
-    """The signed-in person. A Stick may not connect or disconnect a mailbox: only the person, on their screen."""
+    """The signed-in person, by the name their mailbox is kept under (pulsar.connector_access.kept_under). A Stick may
+    not connect or disconnect a mailbox: only the person, on their screen."""
     user = fx.session.user
     if not user or user == "Guest":
         raise EmailError("Please sign in first.")
     if _stick_requester(user) is not None:
         raise EmailError("Only you can connect or disconnect your mailbox.")
-    return user
+    return connector_access.kept_under(user)
 
 
 def _stick_requester(user):
@@ -165,8 +166,8 @@ def _stick_requester(user):
 
 
 def _mailbox_owner():
-    """Shared rule, see pulsar.connector_access.mailbox_owner."""
-    return connector_access.mailbox_owner(EmailError)
+    """Shared rule, see pulsar.connector_access.mailbox_owner; by the name their mailbox is kept under."""
+    return connector_access.kept_under(connector_access.mailbox_owner(EmailError))
 
 
 def _load(user):
