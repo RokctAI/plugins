@@ -30,6 +30,7 @@ for _name, _attrs in (
     ("connector_access", dict(
         mailbox_owner=lambda error_cls: "owner@example.test",
         stick_requester=lambda user: None,
+        kept_under=lambda user: user,
     )),
 ):
     setattr(_pulsar, _name, _stub("pulsar." + _name, **_attrs))
@@ -46,6 +47,21 @@ class SageConnector(unittest.TestCase):
         methods = {name: meth for name, _, _, meth in m._SAGE_CMDS}
         for w in ("connect", "disconnect", "select_company", "create_customer", "create_invoice"):
             self.assertEqual(methods[w], ("POST",), w)
+
+    def test_a_login_is_kept_by_the_shared_rules_name(self):
+        """Core decides which name a person's connections are kept under (the platform's administrator has two)."""
+        kept = {}
+        with mock.patch.object(m.connector_access, "kept_under", lambda user: "kept:" + user), \
+                mock.patch.object(m.fx, "session", types.SimpleNamespace(user="owner@example.test")), \
+                mock.patch.object(m.fx, "set_password", lambda _s, who, field, value: kept.__setitem__((who, field), value)), \
+                mock.patch.object(m.fx, "get_password", lambda _s, who, field, **_k: kept.get((who, field))), \
+                mock.patch.object(m, "_companies", lambda u, p: [{"id": 1, "name": "A"}]):
+            self.assertEqual(m.connect("a@example.test", "pw")["status"], "connected")
+            self.assertEqual(m.status()["username"], "a@example.test")
+            self.assertEqual(m.select_company(1)["status"], "connected")
+            m.disconnect()
+            self.assertEqual(m.status(), {"status": "not_connected"})
+            self.assertEqual({who for who, _ in kept}, {"kept:owner@example.test"})
 
     def test_no_key_is_friendly(self):
         with mock.patch.dict("os.environ", {"SAGE_ZA_API_KEY": ""}), mock.patch.object(m.fx, "conf", {}):
