@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest import mock
 
-from cmds import connect, refresh, status
+from cmds import OAUTH, accounts, connect, refresh, status
 
 
 class ConnectTest(unittest.TestCase):
@@ -32,6 +32,18 @@ class RefreshTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(ValueError):
                 refresh({"refresh_token": "r"}, post=mock.Mock())
+
+
+class EndTest(unittest.TestCase):
+    def test_names_the_google_account(self):
+        asked = []
+
+        def get(url, token):
+            asked.append((url.split("?")[0], token))
+            return {"id": "ann@shop.example"}
+        self.assertEqual(accounts({"access_token": "a"}, get), ["ann@shop.example"])
+        self.assertEqual(asked, [("https://www.googleapis.com/calendar/v3/calendars/primary", "a")])
+        self.assertEqual(OAUTH["revoke"]["url"], "https://oauth2.googleapis.com/revoke")
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ OAUTH = {
     "scopes": ["com.intuit.quickbooks.accounting"],
     "client_env": "QBO",
     "token_auth": "basic",
+    "revoke": {"url": "https://developer.api.intuit.com/v2/oauth2/tokens/revoke", "json": True},
 }
 
 
@@ -40,6 +41,12 @@ def connect(user_fields: dict) -> dict:
         "realm_id": user_fields["realm_id"],
         "expires_at": user_fields.get("expires_at"),
     }
+
+
+def accounts(connection: dict, get) -> list:
+    """The QuickBooks company. Two people can connect the same one, and ending one's access could end the other's, so
+    core ends it at Intuit only when nobody else has it connected."""
+    return [connection["realm_id"]]
 
 
 def refresh(connection: dict, post=None) -> dict:
