@@ -287,6 +287,22 @@ class Tenders(unittest.TestCase):
         self.assertEqual(m.tender_submitted("a", "REF2")["status"], "already")
         self.assertEqual(json.loads(FX.db.defaults["sticks_tender_answers"]), {"a": "accept"})
 
+    def test_a_bid_sent_by_email_is_recorded_without_a_reference(self):
+        m.tender_answer("a", "accept")
+        with self.assertRaises(m.TenderError):
+            m.tender_submitted("a")  # a portal always gives a reference
+        with self.assertRaises(m.TenderError):
+            m.tender_submitted("a", how="pigeon")
+        sent = m.tender_submitted("a", how="email")["submission"]
+        self.assertEqual((sent["reference"], sent["at"], sent["how"]), ("", m._today(), "email"))
+        self.assertEqual(m.tender_submitted("a", "REF1")["submission"], sent)  # the first record stays
+
+    def test_the_owner_can_say_that_a_bid_went_in_and_no_date_is_made_up(self):
+        with self.assertRaises(m.TenderError):
+            m.tender_submitted("a", how="owner")  # never accepted
+        m.tender_answer("a", "accept")
+        self.assertEqual(m.tender_submitted("a", how="owner")["submission"], {"reference": "", "at": "", "how": "owner"})
+
     def _site(self, companies=(), default=None, fail=()):
         """A fake site with the Project doctype: records each insert; doctypes in `fail` refuse to save."""
         saved = []
@@ -363,6 +379,13 @@ class Tenders(unittest.TestCase):
         self.assertEqual(m.tender_open_project("a"), {"status": "already", "name": "Project-1"})
         self.assertEqual(len([d for d in saved if d["doctype"] == "Project"]), 1)
         self.assertEqual(json.loads(FX.db.defaults["sticks_tender_feedback"]), {"construction": {"accept": 1}})
+
+    def test_a_project_that_its_owner_deleted_is_not_opened_again(self):
+        saved = self._site(companies=["Acme"])
+        m.tender_answer("a", "accept")
+        FX.db.exists = lambda doctype, name=None: doctype == "DocType"  # the project itself is gone
+        self.assertEqual(m.tender_open_project("a"), {"status": "gone", "name": None})
+        self.assertEqual(len([d for d in saved if d["doctype"] == "Project"]), 1)
 
     def test_open_project_refuses_a_decline_and_says_gone_when_closed(self):
         self._site(companies=["Acme"])
