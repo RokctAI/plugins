@@ -822,7 +822,8 @@ _CMDS = [
     ("api.sticks.tenders.compliance_upload", tender_compliance_upload, [("key", _R), ("name", _R), ("content", _R),
                                                                         ("space", None)], ("POST",)),
     ("api.sticks.tenders.answer", tender_answer, [("slug", _R), ("answer", _R), ("kind", "tender")], ("POST",)),
-    ("api.sticks.tenders.submitted", tender_submitted, [("slug", _R), ("reference", _R), ("kind", "tender")], None),
+    ("api.sticks.tenders.submitted", tender_submitted, [("slug", _R), ("reference", _R), ("kind", "tender")],
+     ("POST",)),
     ("api.sticks.tenders.open_project", tender_open_project, [("slug", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.plan", tender_plan, [("slug", _R), ("tasks", _R), ("kind", "tender")], ("POST",)),
 ]
