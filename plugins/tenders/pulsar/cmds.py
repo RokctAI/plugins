@@ -600,8 +600,9 @@ def _open_project(item, slug, kind):
 def tender_open_project(slug, kind="tender"):
     """Opens the project of a tender or grant the owner accepted earlier but that has none (Ray 2026-12-18: "all
     tenders and grants I accepted"). Accepts made before 2026-12-18 failed and made no project; the engine keeps
-    each accept and sends it here once. Safe to call again: a project that exists is kept, a declined one is
-    refused, and feedback is not counted twice. One that has left the feed (closed) answers gone."""
+    each accept and sends it here once. Safe to call again: a project that exists is kept, one that the owner deleted
+    stays away (gone), a declined one is refused, and feedback is not counted twice. One that has left the feed
+    (closed) answers gone."""
     _signed_in()
     kind = _kind(kind)
     if _get_json("sticks_%s_answers" % kind, {}).get(slug) == "decline":
@@ -609,6 +610,8 @@ def tender_open_project(slug, kind="tender"):
     have = _get_json("sticks_%s_projects" % kind, {}).get(slug)
     if have and fx.db.exists("Project", have):
         return {"status": "already", "name": have}
+    if have:  # there was one, and its owner deleted it (api.projects.delete_project)
+        return {"status": "gone", "name": None}
     item = next((i for i in _feed(kind) if i.get("slug") == slug), None)
     if item is None:
         return {"status": "gone", "name": None}
@@ -616,20 +619,30 @@ def tender_open_project(slug, kind="tender"):
     return {"status": "opened" if brief["name"] else "no_project", "name": brief["name"], "title": brief.get("title")}
 
 
-def tender_submitted(slug, reference, kind="tender"):
-    """Records that a Stick submitted an accepted tender on the portal after the owner approved, with the portal's
-    reference number (Ray 2026-12-07). Only an accepted tender can be marked; marking twice keeps the first."""
+SENT_HOW = ("portal", "email", "owner")
+
+
+def tender_submitted(slug, reference="", kind="tender", how="portal"):
+    """Records that the bid for an accepted tender went in. Only an accepted tender can be marked; marking twice keeps
+    the first. how says who knows it:
+    - portal: a Stick submitted it there after the owner approved, with the portal's reference (Ray 2026-12-07).
+    - email: a Stick sent it from the owner's own mailbox. No reference: the date is the record.
+    - owner: the owner says on a card that a bid was sent (agent queue item 822). When it went is not known, so no date
+      is kept."""
     _signed_in()
     kind = _kind(kind)
+    how = (how or "portal").strip().lower()
+    if how not in SENT_HOW:
+        raise TenderError("Say how it was sent: portal, email or owner.")
     reference = (reference or "").strip()[:140]
-    if not reference:
+    if how == "portal" and not reference:
         raise TenderError("Give the portal's reference number.")
     if _get_json("sticks_%s_answers" % kind, {}).get(slug) != "accept":
         raise TenderError("Only an accepted %s can be marked submitted." % kind)
     done = _get_json("sticks_%s_submissions" % kind, {})
     if slug in done:
         return {"status": "already", "submission": done[slug]}
-    done[slug] = {"reference": reference, "at": _today()}
+    done[slug] = {"reference": reference, "at": "" if how == "owner" else _today(), "how": how}
     fx.db.set_default("sticks_%s_submissions" % kind, json.dumps(done))
     return {"status": "submitted", "submission": done[slug]}
 
@@ -822,8 +835,8 @@ _CMDS = [
     ("api.sticks.tenders.compliance_upload", tender_compliance_upload, [("key", _R), ("name", _R), ("content", _R),
                                                                         ("space", None)], ("POST",)),
     ("api.sticks.tenders.answer", tender_answer, [("slug", _R), ("answer", _R), ("kind", "tender")], ("POST",)),
-    ("api.sticks.tenders.submitted", tender_submitted, [("slug", _R), ("reference", _R), ("kind", "tender")],
-     ("POST",)),
+    ("api.sticks.tenders.submitted", tender_submitted, [("slug", _R), ("reference", ""), ("kind", "tender"),
+                                                        ("how", "portal")], ("POST",)),
     ("api.sticks.tenders.open_project", tender_open_project, [("slug", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.plan", tender_plan, [("slug", _R), ("tasks", _R), ("kind", "tender")], ("POST",)),
 ]
