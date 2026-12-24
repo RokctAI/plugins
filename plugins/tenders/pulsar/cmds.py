@@ -29,6 +29,7 @@ import datetime as _dt
 import inspect as _inspect
 import json
 import re
+import uuid
 
 from pulsar import sdk_fx_v16 as fx
 from pulsar.connector_access import stick_requester as _stick_requester
@@ -722,6 +723,191 @@ def tender_open_project(slug, kind="tender"):
     return {"status": "opened" if brief["name"] else "no_project", "name": brief["name"], "title": brief.get("title")}
 
 
+# -- a tender's briefing is for a person ------------------------------------------------------------------------
+# Ray 2026-12-24: "If tender has briefing can't that task go to mine?" A person has to be there, so the project's own
+# briefing task becomes the owner's: with a client_id and the owner's name it is one of their personal tasks
+# (productivity's list_personal_tasks) and stays in the project too, so it is ticked once for both. The Sticks engine
+# calls tender_briefings right after an accept and at each hourly look, in the owner's name. That one call also gives
+# the owner the briefings still ahead of tenders accepted before, follows a listing that moves its briefing, and says
+# once when a reminder is due.
+
+BRIEFING_SUBJECTS = ("Attend compulsory briefing", "Attend briefing")  # what project_brief names it
+BRIEFING_ID = "briefing-"  # how a briefing's client_id starts; productivity sends these at every pull while ahead
+ONLINE = re.compile(r"\b(teams|zoom|webex|google meet|online|virtual)\b", re.I)
+MEETING = re.compile(r"https://(?:[\w-]+\.)*(?:teams\.microsoft\.com|teams\.live\.com|zoom\.us|meet\.google\.com|webex\.com)/[^\s<>\"]+", re.I)
+OVER = ("Completed", "Cancelled")
+
+
+def _moment(value):
+    """A listing's or a task's time as a datetime, or None. A bare date is that day at 00:00."""
+    m = re.match(r"(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?", str(value or ""))
+    try:
+        return _dt.datetime.fromisoformat("%s %s" % (m.group(1), m.group(2) or "00:00")) if m else None
+    except ValueError:
+        return None
+
+
+def _day_words(at, timed=True):
+    """Thu 14 Jan, 10:00"""
+    return "%s %d %s" % (at.strftime("%a"), at.day, at.strftime("%b")) + (at.strftime(", %H:%M") if timed else "")
+
+
+def briefing_of(item):
+    """The listing's briefing: {when, where, link, online, must, title}, or None when it has none. ``when`` is
+    "yyyy-mm-dd hh:mm", a bare date, or "" when the listing gives no date. ``link`` is a meeting's own address only."""
+    if str(item.get("is_there_a_briefing_session", "")).lower() != "yes":
+        return None
+    at = _moment(item.get("briefing_date_and_time"))
+    venue = _known(item.get("briefing_venue"))
+    found = MEETING.search("%s %s" % (_known(item.get("briefing_teams_link")), venue))
+    where = _clip(re.sub(r"\s+", " ", re.sub(r"https?://\S+", "", venue)).strip(" ,;:-"), FACT_MAX)
+    title = about(item).get("about") or _known(item.get("title")).replace("Tender Opportunity: ", "")
+    return {"when": str(item.get("briefing_date_and_time")).strip()[:16].replace("T", " ") if at else "", "where": where,
+            "link": found.group(0) if found else "", "online": bool(found or ONLINE.search(venue)),
+            "must": str(item.get("is_it_compulsory", "")).lower() == "yes", "title": _clip(title, 80)}
+
+
+def _remind_at(when, now):
+    """The morning before, or two hours before when that has passed. None when both have, or there is no date."""
+    at = _moment(when)
+    if at is None:
+        return None
+    choices = [_dt.datetime.combine(at.date() - _dt.timedelta(days=1), _dt.time(9))]
+    if len(when) > 10:
+        choices.append(at - _dt.timedelta(hours=2))
+    return next((c for c in choices if c > now), None)
+
+
+def _ahead(when, now):
+    """Whether a briefing is still to come. One without a time counts until its day is over, one without a date always."""
+    at = _moment(when)
+    return at is None or (at > now if len(when) > 10 else at.date() >= now.date())
+
+
+def briefing_task(b, now, closes=""):
+    """The fields of the owner's task. The list on the phone shows the title only and the page its steps, so the date
+    is in the title, and the place, and whether they must be there, in the one step."""
+    at, timed = _moment(b["when"]), len(b["when"]) > 10
+    must = "Compulsory" if b["must"] else "Optional"
+    subject = "%s briefing, %s: %s" % (must, _day_words(at, timed) if at else "no date given", b["title"])
+    where = b["where"] or ("the link is below" if b["link"] else "the listing doesn't say where")
+    if at is None:
+        step = "Find out when it is. Where: %s" % where
+    else:
+        step = "%s%s: %s" % ("Join online" if b["online"] else "Be there", at.strftime(" at %H:%M") if timed else "", where)
+    notes = ["The listing says you must attend. A bid can be refused when nobody from the business was there."
+             if b["must"] else "You may skip this one: the listing says it isn't compulsory."]
+    if at is None:
+        notes.append("The listing gives no date, so look in the tender's documents or ask the buyer.")
+    if b["link"]:
+        notes.append("Join at %s" % b["link"])
+    # A task may not end after its project, so a date the listing sets past its own closing date stays in the title only.
+    remind = _remind_at(b["when"], now)
+    fits = at is not None and not (closes and str(at.date()) > closes[:10])
+    return {"subject": subject[:140], "description": " ".join([step + "."] + notes), "priority": "High" if b["must"] else "Medium",
+            "exp_end_date": at.strftime("%Y-%m-%d %H:%M:00") if fits else None, "remind_at": remind and str(remind),
+            "reminder_fired": 0, "is_private": 0,
+            "subtasks": [{"subject": step[:140], "is_done": 0, "duration_seconds": 0, "instruction": " ".join(notes)}]}
+
+
+def _owner_account(email):
+    """The account name the owner's own tasks are kept under: the one their app signs in with."""
+    from pulsar import account_email, connector_access, tenancy
+    if not connector_access.works_here(email):
+        raise TenderError("That person no longer works here.")
+    own = email if tenancy.enabled() else connector_access.kept_under(email)
+    return account_email.find(fx._reg().store, own) or own
+
+
+def _put(doc, fields):
+    for key, value in fields.items():
+        if key == "subtasks":
+            doc.set(key, value)
+        else:
+            setattr(doc, key, value)
+
+
+def _give_briefing(slug, item, project, owner, now):
+    """Makes the project's briefing task the owner's, or makes the task when the project has none. Returns what to
+    keep, or None when there is nothing to give: no briefing, one that is over, or a tender whose project is gone."""
+    b = briefing_of(item)
+    if b is None or not _ahead(b["when"], now) or (project and not fx.db.exists("Project", project)):
+        return None
+    rows = fx.get_all("Task", filters={"project": project, "subject": ["in", list(BRIEFING_SUBJECTS)]},
+                      fields=["name", "status"]) if project else []
+    if any(r.get("status") in OVER for r in rows):
+        return None
+    fields = briefing_task(b, now, str(item.get("closing_date") or ""))
+    mine = {"owner": owner, "client_id": BRIEFING_ID + uuid.uuid4().hex}
+    if rows:
+        doc = fx.get_doc("Task", rows[0]["name"])
+        _put(doc, dict(fields, **mine))
+        doc.save(ignore_permissions=True)
+    else:
+        new = dict(fields, doctype="Task", status="Open", **mine)
+        if project:
+            new.update(project=project, company=fx.db.get_value("Project", project, "company"))
+        doc = fx.get_doc(new).insert(ignore_permissions=True)
+    return dict(b, task=doc.name, told="")
+
+
+def _look_at_briefing(row, item, now):
+    """What happened to a briefing the owner has: "changed" when the listing moved it, "reminder" when it is time to
+    say so, else "". A task that they ticked or deleted is left alone."""
+    task = next(iter(fx.get_all("Task", filters={"name": row["task"]}, fields=["name", "status", "remind_at"], limit=1)), None)
+    if task is None or task.get("status") in OVER:
+        return ""
+    b = briefing_of(item) if item else None
+    if b and b["when"] and _ahead(b["when"], now) and any(b[k] != row.get(k) for k in ("when", "where", "link", "must")):
+        doc = fx.get_doc("Task", row["task"])
+        _put(doc, briefing_task(b, now, str(item.get("closing_date") or "")))
+        doc.save(ignore_permissions=True)
+        row.update(b, told="")
+        return "changed"
+    due = _moment(task.get("remind_at"))  # the owner may have moved it
+    if due is None or due > now or str(due) == row.get("told") or not row.get("when") or not _ahead(row["when"], now):
+        return ""
+    row["told"] = str(due)
+    fx.db.set_value("Task", row["task"], "reminder_fired", 1)
+    return "reminder"
+
+
+@_tender_friendly
+def tender_briefings(now=None):
+    """The briefings of this business's accepted tenders, given to its owner (see above). Only the engine's own code
+    calls it, as the business's chief of staff and signed for the owner. ``now`` is the business's own time. Returns
+    {briefings: [{slug, state, title, when, where, link, online, must}]}: state is "given", "changed" or "reminder", and
+    a briefing with nothing new is left out."""
+    asked = _stick_requester(_signed_in())
+    if not asked:
+        raise TenderError("Only a tender's owner is given its briefing.")
+    if not fx.db.exists("DocType", "Task"):
+        return {"briefings": []}
+    owner, at = _owner_account(asked), _moment(now) or fx.now_datetime()
+    accepted = [s for s, a in _get_json("sticks_tender_answers", {}).items() if a == "accept"]
+    kept, projects = _get_json("sticks_tender_briefings", {}), _get_json("sticks_tender_projects", {})
+    if not accepted:
+        return {"briefings": []}
+    items = {i.get("slug"): i for i in _feed("tender")}
+    out = []
+    for slug in accepted:
+        try:
+            if slug in kept:
+                state = _look_at_briefing(kept[slug], items.get(slug), at)
+            else:
+                given = _give_briefing(slug, items[slug], projects.get(slug), owner, at) if slug in items else None
+                state = "given" if given else ""
+                if given:
+                    kept[slug] = given
+        except Exception:  # one bad listing keeps no other briefing from its owner
+            fx.log_error("tender briefing", fx.get_traceback())
+            continue
+        if state:
+            fx.db.set_default("sticks_tender_briefings", json.dumps(kept))
+            out.append(dict({k: kept[slug][k] for k in ("title", "when", "where", "link", "online", "must")}, slug=slug, state=state))
+    return {"briefings": out}
+
+
 SENT_HOW = ("portal", "email", "owner")
 
 
@@ -799,6 +985,9 @@ def tender_plan(slug, tasks, kind="tender"):
     company = fx.db.get_value("Project", project, "company")
     have = {str(r.get("subject") or "").strip().lower(): r["name"]
             for r in fx.get_all("Task", filters={"project": project}, fields=["name", "subject"])}
+    briefing = _get_json("sticks_tender_briefings", {}).get(slug, {}).get("task") if _kind(kind) == "tender" else None
+    if briefing in have.values():  # the owner's own task by now, under another title
+        have.update({s.lower(): briefing for s in BRIEFING_SUBJECTS})
     made, skipped, by_id = [], [], {}
     for it in items:
         key = it["subject"].lower()
@@ -941,6 +1130,7 @@ _CMDS = [
     ("api.sticks.tenders.submitted", tender_submitted, [("slug", _R), ("reference", ""), ("kind", "tender"),
                                                         ("how", "portal")], ("POST",)),
     ("api.sticks.tenders.open_project", tender_open_project, [("slug", _R), ("kind", "tender")], ("POST",)),
+    ("api.sticks.tenders.briefings", tender_briefings, [("now", None)], ("POST",)),
     ("api.sticks.tenders.plan", tender_plan, [("slug", _R), ("tasks", _R), ("kind", "tender")], ("POST",)),
 ]
 
