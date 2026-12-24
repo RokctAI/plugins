@@ -7,8 +7,15 @@
   "job": "chat",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["whatsapp_send_text", "whatsapp_send_template", "whatsapp_send_file"]}
+    "pulsar": { "module": "pulsar/cmds.py" },
+    "sticks": {
+      "entry": "sticks/index.ts",
+      "tools": [
+        "whatsapp_send_text",
+        "whatsapp_send_template",
+        "whatsapp_send_file"
+      ]
+    }
   },
   "auth": "api_key",
   "platform_keys": ["WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"],
@@ -24,9 +31,13 @@
     "made_by_url": "https://business.whatsapp.com",
     "privacy_url": "https://www.whatsapp.com/legal/privacy-policy",
     "tools": [
-      {"name": "whatsapp_send_text", "title": "Send a message", "asks": true},
-      {"name": "whatsapp_send_template", "title": "Send a template message", "asks": true},
-      {"name": "whatsapp_send_file", "title": "Send a file", "asks": true}
+      { "name": "whatsapp_send_text", "title": "Send a message", "asks": true },
+      {
+        "name": "whatsapp_send_template",
+        "title": "Send a template message",
+        "asks": true
+      },
+      { "name": "whatsapp_send_file", "title": "Send a file", "asks": true }
     ]
   }
 }
