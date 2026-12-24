@@ -422,6 +422,60 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class AboutTest(unittest.TestCase):
+    """Ray 2026-12-24: "from inside project a brief of what the tender or grant is about should be there"."""
+    ITEM = {"slug": "s1", "title": "Tender Opportunity: CS 14/2026", "institution": "CAPRICORN DISTRICT MUNICIPALITY",
+            "description": "CS 14/2026: SUPPLY AND DELIVER ICT DESKS TO 12 SCHOOLS IN POLOKWANE UNTIL JUNE 2030",
+            "place_required": "41 Biccard Street, POLOKWANE, POLOKWANE, 0699", "province": "Limpopo", "closing_date": "2027-01-26 11:00",
+            "is_there_a_briefing_session": "Yes", "is_it_compulsory": "Yes", "briefing_date_and_time": "2027-01-11 10:00",
+            "contact_person": "J Doe", "email": "j@example.test", "telephone": "015-000-0000"}
+    GRANT = {"slug": "g1", "title": "Grant Opportunity: Growth fund", "organization": "Enterprise Trust", "deadline": "2027-02-28",
+             "funding_amount": "Up to R500,000", "focus_area": "General"}
+
+    def setUp(self):
+        FX.db.defaults.clear()
+
+    def test_a_tender(self):
+        self.assertEqual(m.about(self.ITEM), {
+            "about": "Supply and deliver ICT desks to 12 schools in Polokwane until June 2030", "issuer": "Capricorn District Municipality",
+            "where": "Polokwane, Limpopo", "closes": "2027-01-26 11:00", "briefing": "2027-01-11 10:00", "must_attend": True})
+
+    def test_only_what_the_list_says(self):
+        bare = {"description": "Supply of pumps", "institution": "N/A", "place_required": "See Documents", "province": "National",
+                "closing_date": "See Documents", "is_there_a_briefing_session": "Yes", "briefing_date_and_time": "N/A", "is_it_compulsory": "Yes"}
+        self.assertEqual(m.about(bare), {"about": "Supply of pumps", "where": "National"})
+        self.assertEqual(m.about({}), {})
+        self.assertEqual(m.about(self.GRANT, "grant"), {"issuer": "Enterprise Trust", "amount": "Up to R500,000", "closes": "2027-02-28"})
+        self.assertEqual(m.about({"organization": "In the business world, transparency", "funding_amount": "EUR", "deadline": "Ongoing"}, "grant"), {})
+
+    def test_long_words_are_cut_at_a_word(self):
+        text = m.about({"description": "Supply of pumps " * 40})["about"]
+        self.assertLessEqual(len(text), m.ABOUT_MAX)
+        self.assertRegex(text, "(Supply|of|pumps)…$")
+
+    def test_kept_for_projects_only_and_once(self):
+        FX.db.defaults["sticks_tender_projects"] = json.dumps({"s1": "PROJ-1", "closed": "PROJ-2"})
+        other = dict(self.ITEM, slug="s2")
+        self.assertEqual(m._keep_about("tender", [self.ITEM, other]), 1)
+        self.assertEqual(list(json.loads(FX.db.defaults["sticks_tender_about"])), ["s1"])
+        self.assertEqual(m._keep_about("tender", [dict(self.ITEM, description="Changed words"), other]), 0)
+        self.assertIn("ICT desks", json.loads(FX.db.defaults["sticks_tender_about"])["s1"]["about"])
+
+    def test_the_accept_and_the_next_look_keep_it(self):
+        old = m._feed, m._make_project
+        m._feed, m._make_project = lambda kind: [self.ITEM, dict(self.ITEM, slug="s0", category="Other")], lambda brief, kind: "PROJ-9"
+        try:
+            m.tender_answer("s1", "accept")
+            self.assertEqual(list(json.loads(FX.db.defaults["sticks_tender_about"])), ["s1"])
+            # one opened before this was kept
+            FX.db.defaults["sticks_tender_projects"] = json.dumps({"s1": "PROJ-9", "s0": "PROJ-1"})
+            FX.db.defaults["sticks_tender_prefs"] = json.dumps({"categories": [], "provinces": ["Limpopo"], "keywords": []})
+            m.tender_matches("tender")
+            self.assertEqual(sorted(json.loads(FX.db.defaults["sticks_tender_about"])), ["s0", "s1"])
+        finally:
+            m._feed, m._make_project = old
+
+
 class GrantCategoryTest(unittest.TestCase):
     def test_general_grants_get_a_topic_from_their_words(self):
         g = m._with_category({"title": "Accelerator for agritech startups", "category": "General"})
