@@ -8,5 +8,8 @@ more than one business picks the space at the top of that screen first: each bus
    opportunities feeds. Without them the Stick says the list is not set up yet.
 2. Submitting a bid is never done from our platform email. A Stick sends a bid only from the owner's own connected
    mailbox (Email plugin) or on the tender portal, each after the owner taps Approve.
+3. A briefing is for a person: when the owner accepts a tender that has one, the project's briefing task becomes the
+   owner's own (Tasks, Mine), with a reminder the morning before. The Sticks engine asks for it (`tenders.briefings`)
+   after an accept and every hour, so a briefing that the listing moves is moved too.
 
 The Sticks side (the `tenders_*` tools and the portal Submit lock) is built into the Sticks engine.
