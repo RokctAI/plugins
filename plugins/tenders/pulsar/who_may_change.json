@@ -1,5 +1,9 @@
 {
  "api.sticks.tenders.briefing_send": "business",
  "api.sticks.tenders.briefing_words": "business",
- "api.sticks.tenders.briefings_heard": "business"
+ "api.sticks.tenders.briefings_heard": "business",
+ "api.sticks.tenders.equity_answer": "business",
+ "api.sticks.tenders.equity_check": "business",
+ "api.sticks.tenders.equity_set": "business",
+ "api.sticks.tenders.equity_shown": "business"
 }
