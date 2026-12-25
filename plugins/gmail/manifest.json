@@ -8,7 +8,7 @@
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["gmail_search", "gmail_read", "gmail_send", "gmail_send_as", "gmail_sort", "gmail_senders", "gmail_unsubscribe", "gmail_awaiting_reply", "gmail_unsubscribed", "gmail_undo_unsubscribe"]}
+    "sticks": {"entry": "sticks/index.ts", "tools": ["gmail_search", "gmail_read", "gmail_open_file", "gmail_send", "gmail_send_as", "gmail_sort", "gmail_senders", "gmail_unsubscribe", "gmail_awaiting_reply", "gmail_unsubscribed", "gmail_undo_unsubscribe"]}
   },
   "auth": "oauth2",
   "platform_keys": ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
@@ -19,7 +19,7 @@
     "docs_url": "https://support.google.com/mail",
     "support_url": "https://support.google.com/mail/community",
     "tagline": "Your Gmail, read, sorted and answered",
-    "about": "Connect Gmail so your Sticks can work your inbox with you. They search and read your email, sort and label it, see who emails you most, tell you who has not replied, unsubscribe you from lists you never open (and undo it), and draft and send replies, also from your other verified addresses. Anything that sends or changes your mail asks you first.",
+    "about": "Connect Gmail so your Sticks can work your inbox with you. They search and read your email, open the files in it, sort and label it, see who emails you most, tell you who has not replied, unsubscribe you from lists you never open (and undo it), and draft and send replies, also from your other verified addresses. Anything that sends or changes your mail asks you first.",
     "made_by": "Google",
     "made_by_url": "https://workspace.google.com/products/gmail/",
     "privacy_url": "https://policies.google.com/privacy",
@@ -28,6 +28,7 @@
     "tools": [
       {"name": "gmail_search", "title": "Search your email", "asks": false},
       {"name": "gmail_read", "title": "Read an email", "asks": false},
+      {"name": "gmail_open_file", "title": "Open a file in an email", "asks": false},
       {"name": "gmail_send", "title": "Send an email", "asks": true},
       {"name": "gmail_send_as", "title": "Send from another of your addresses", "asks": true},
       {"name": "gmail_sort", "title": "Sort and label email", "asks": true},

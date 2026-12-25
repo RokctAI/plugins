@@ -397,6 +397,51 @@ def read(uid, folder="INBOX", with_quoted=0, start=0):
         conn.logout()
 
 
+# -- a file attached to an email (Ray 2026-12-24: "Yes, add attachments") ---------------------------------------------
+
+MOST_FILE_BYTES = 20 * 1024 * 1024
+MOST_MAIL_BYTES = 45 * 1024 * 1024  # as it travels: a file grows by a third, and an email can hold several
+
+
+@_friendly
+def open_file(uid, filename, folder="INBOX", number=None):
+    """One attached file, for the Sticks engine: it opens the file and gives the Stick what it says (sticks-server
+    open-file.ts); the bytes go no further. Read-only, from the asking person's own mailbox, and nothing is kept."""
+    import base64
+    cfg, password = _need()
+    if not re.fullmatch(r"\d+", str(uid)):
+        raise EmailError("That message was not found.")
+    conn = _imap(cfg, password)
+    try:
+        conn.select(_imap_quote(folder or "INBOX"), readonly=True)
+        typ, data = conn.uid("FETCH", str(uid).encode(), "(RFC822.SIZE)")
+        line = b" ".join(p[0] if isinstance(p, tuple) else p for p in data or [] if p)
+        size = re.search(rb"RFC822\.SIZE (\d+)", line)
+        if size and int(size.group(1)) > MOST_MAIL_BYTES:
+            raise EmailError("This email is too large to open a file from.")
+        typ, data = conn.uid("FETCH", str(uid).encode(), "(BODY.PEEK[])")
+        raw = next((p[1] for p in data if isinstance(p, tuple)), None)
+    finally:
+        conn.logout()
+    if raw is None:
+        raise EmailError("That message was not found.")
+    files = [(_decode(p.get_filename()), p) for p in email.message_from_bytes(raw).walk() if p.get_filename()]
+    seen = [name for name, _ in files]
+    named = [f for f in files if f[0].strip().lower() == str(filename or "").strip().lower()]
+    if len(named) > 1 and not number:
+        return {"status": "error", "message": "%d files have this name: say which with number." % len(named), "attachments": seen}
+    which = max(1, int(number or 1)) - 1
+    if which >= len(named):
+        return {"status": "error", "message": "This email has no such file." if files else "This email has no files.", "attachments": seen}
+    name, part = named[which]
+    inside = part.get_payload(decode=True)
+    if inside is None:  # an email attached to the email
+        inside = b"\r\n".join(p.as_bytes() for p in part.get_payload()) if part.is_multipart() else b""
+    if len(inside) > MOST_FILE_BYTES:
+        return {"status": "error", "message": "It is over 20 MB, which is too large to open here. Ask for a smaller one."}
+    return {"status": "ok", "name": name, "data": base64.b64encode(inside).decode()}
+
+
 # -- mail a Stick waits for (Ray 2026-12-24: "Yes, build tracking") --------------------------------------------------
 
 LOOK_AT_ONCE = 200
@@ -768,6 +813,7 @@ _EMAIL_CMDS = [
     ("disconnect", disconnect, [], ("POST",)),
     ("search", search, [("query", None), ("folder", "INBOX"), ("limit", 10), ("unread_only", 0)], None),
     ("read", read, [("uid", _R), ("folder", "INBOX"), ("with_quoted", 0), ("start", 0)], None),
+    ("open_file", open_file, [("uid", _R), ("filename", _R), ("folder", "INBOX"), ("number", None)], None),
     ("incoming", incoming, [("message_ids", None), ("senders", None), ("subjects", None), ("cursor", None),
                             ("since", None)], None),
     ("folders", folders, [], None),
