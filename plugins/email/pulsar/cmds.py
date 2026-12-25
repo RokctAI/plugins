@@ -276,15 +276,19 @@ def _imap_quote(text):
     return '"%s"' % str(text).replace("\\", "\\\\").replace('"', '\\"')
 
 
+def _is_spam(conn, folder):
+    """Whether the mailbox itself calls this folder its Junk, whatever its name."""
+    if str(folder or "INBOX").upper() == "INBOX":
+        return False
+    rows = conn.list('""', _imap_quote(folder))[1] or []
+    return any(b"\\junk" in (r[0] if isinstance(r, tuple) else r or b"").lower() for r in rows)
+
+
 def _for_the_guards(conn, folder, *mails):
     """What the engine's guards need to know (sticks-server patch 0010), one dict per email: what the server that
     received it wrote down about who sent it, and that it lies in Spam. That note is not proof, since a server that checks
     nothing leaves standing whatever the sender wrote there: the engine only ever makes a warning of it."""
-    spam = {}
-    if str(folder or "INBOX").upper() != "INBOX":
-        rows = conn.list('""', _imap_quote(folder))[1] or []
-        if any(b"\\junk" in (r[0] if isinstance(r, tuple) else r or b"").lower() for r in rows):
-            spam = {"labels": ["Junk"]}
+    spam = {"labels": ["Junk"]} if _is_spam(conn, folder) else {}
     out = []
     for h in mails:
         found = [" ".join(str(v).split()) for v in h.get_all("Authentication-Results") or []]
@@ -472,6 +476,8 @@ def open_file(uid, filename, folder="INBOX", which_one=None):
         raise EmailError("That message was not found.")
     conn = _imap(cfg, password)
     try:
+        if _is_spam(conn, folder):
+            raise EmailError("This email is in Spam: a file that came with it is not opened. The owner can move the email to the inbox first.")
         conn.select(_imap_quote(folder or "INBOX"), readonly=True)
         typ, data = conn.uid("FETCH", str(uid).encode(), "(RFC822.SIZE)")
         line = b" ".join(p[0] if isinstance(p, tuple) else p for p in data or [] if p)

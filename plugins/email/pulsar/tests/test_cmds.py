@@ -304,6 +304,13 @@ class OpeningFiles(unittest.TestCase):
         self.assertEqual(self.open(self.mail(("scan.pdf", b"1")), "scan.pdf", which_one=5)["status"], "error")
         self.assertEqual(self.open(self.mail())["message"], "This email has no files.")
 
+    def test_a_file_of_an_email_in_spam_stays_closed(self):
+        raw = self.mail(("Quote.pdf", b"x"))
+        out = self.open(raw, folder="Ongewenst")
+        self.assertIn("in Spam", out["message"])
+        self.assertEqual(self.box.asked, [])
+        self.assertEqual(self.open(raw, folder="Archive")["status"], "ok")
+
     def test_a_very_large_email_is_not_fetched(self):
         class Large(FakeImap):
             def uid(self, what, *args):
