@@ -908,6 +908,141 @@ def tender_briefings(now=None):
     return {"briefings": out}
 
 
+# -- what was said at a briefing ----------------------------------------------------------------------------------
+# Ray 2026-12-25: "So you can send a stupid person to briefing and he comes with word for word". Whoever has the
+# briefing records it on their phone and presses Send. Only the words come here, never the sound. They are kept whole as
+# a private text file on the tender's project, and wait for the Sticks engine (briefings_heard), which has the
+# business's Stick read them. The person's own call: no Stick can put words in a tender this way.
+
+MAX_WORDS = 600_000  # about ten hours of speech
+MAX_WAITING = 20
+
+
+def _holder(row):
+    """The account that goes to this briefing: whoever its task belongs to now, or did when it was deleted."""
+    task = next(iter(fx.get_all("Task", filters={"name": row.get("task")}, fields=["name", "owner"], limit=1)), None)
+    return (task or {}).get("owner") or row.get("who") or ""
+
+
+def _person():
+    """The signed-in person's account. A Stick is refused: these calls are a person's own."""
+    user = _signed_in()
+    if _stick_requester(user) is not None:
+        raise TenderError("Only a person can do this.")
+    return _owner_account(user)
+
+
+def _my_briefing(slug):
+    kept = _get_json("sticks_tender_briefings", {})
+    if slug not in kept or _holder(kept[slug]) != _person():
+        raise TenderError("This briefing isn't yours.")
+    return kept, kept[slug]
+
+
+@_tender_friendly
+def tender_my_briefings():
+    """The briefings the signed-in person has to be at: {briefings: [{slug, client_id, title, when, where, link, online,
+    must}]}. client_id is their own task's id on the phone. One that is ticked or deleted is left out."""
+    me, out = _person(), []
+    for slug, row in _get_json("sticks_tender_briefings", {}).items():
+        task = next(iter(fx.get_all("Task", filters={"name": row.get("task")}, fields=["name", "owner", "status", "client_id"], limit=1)), None)
+        if task and task.get("owner") == me and task.get("client_id") and task.get("status") not in OVER:
+            out.append(dict({k: row.get(k) for k in ("title", "when", "where", "link", "online", "must")}, slug=slug, client_id=task["client_id"]))
+    return {"briefings": out}
+
+
+@_tender_friendly
+def tender_briefing_send(slug, user):
+    """Whoever has the briefing gives it to somebody else of the business, who then has its task, its reminder and its
+    Record on their own phone. The giver's phone drops its copy. Returns {state: "given", to: their account}."""
+    kept, row = _my_briefing(slug)
+    if not str(user or "").strip():
+        raise TenderError("Say who goes.")
+    me, to = _person(), _owner_account(str(user).strip())
+    if to == me:
+        raise TenderError("You already have this briefing.")
+    if not fx.db.exists("Task", row.get("task")):
+        raise TenderError("This briefing's task was deleted.")
+    doc = fx.get_doc("Task", row["task"])
+    if doc.status in OVER:
+        raise TenderError("This briefing is over.")
+    # What a pull reads to take a task off the phone that had it (productivity projects, _tombstones_from).
+    fx.get_doc({"doctype": "Deleted Document", "deleted_doctype": "Task", "deleted_name": doc.name, "restored": 0,
+                "data": json.dumps({"name": doc.name, "owner": me, "client_id": doc.client_id}),
+                "creation": fx.now_datetime()}).insert(ignore_permissions=True)
+    _put(doc, {"owner": to, "client_id": BRIEFING_ID + uuid.uuid4().hex})
+    doc.save(ignore_permissions=True)
+    row["who"] = to
+    fx.db.set_default("sticks_tender_briefings", json.dumps(kept))
+    return {"state": "given", "to": to}
+
+
+def _keep_words_file(project, title, words, me):
+    """The words as a private text file on the project; its name, or "" when this site keeps no files."""
+    from pulsar import http_api, platform_api_v16 as pa
+    try:
+        row = pa.save_file(http_api.session_registry(), title, words.encode("utf-8"), is_private=1,
+                           attached_to=("Project", project) if project else None, user=me)
+        return row["name"]
+    except Exception:  # the words still wait for the Stick below
+        fx.log_error("briefing words file", fx.get_traceback())
+        return ""
+
+
+@_tender_friendly
+def tender_briefing_words(slug, words, recording, seconds=0):
+    """What was said at the briefing, from the phone of the person who was there. ``recording`` is the phone's own id
+    for it: the same one sent again is kept once. Ticks their briefing task. Returns {state: "kept" | "again"}."""
+    words, recording = str(words or "").strip(), str(recording or "").strip()[:80]
+    if not words or not recording:
+        raise TenderError("There are no words to send.")
+    if len(words) > MAX_WORDS:
+        raise TenderError("That recording is too long to send at once.")
+    kept, row = _my_briefing(slug)
+    said = _get_json("sticks_tender_words", {})
+    if recording in said:
+        return {"state": "again"}
+    if sum(1 for w in said.values() if w.get("words")) >= MAX_WAITING:
+        raise TenderError("Please try again in a few minutes.")
+    me, at = _person(), fx.now_datetime()
+    project = _get_json("sticks_tender_projects", {}).get(slug)
+    if project and not fx.db.exists("Project", project):
+        project = None
+    day = str(row.get("when") or at)[:10]
+    said[recording] = {"slug": slug, "by": me, "at": str(at)[:19], "seconds": int(float(seconds or 0)), "words": words,
+                       "file": _keep_words_file(project, "Briefing word for word %s.txt" % day, words, me)}
+    fx.db.set_default("sticks_tender_words", json.dumps(said))
+    if fx.db.exists("Task", row.get("task")):
+        doc = fx.get_doc("Task", row["task"])
+        if doc.status not in OVER:
+            doc.status = "Completed"
+            doc.save(ignore_permissions=True)
+    return {"state": "kept"}
+
+
+@_tender_friendly
+def tender_briefings_heard(done=None):
+    """For the Sticks engine only, as the business's chief of staff and signed for its owner: the briefings whose words
+    wait to be read, [{recording, slug, title, when, by, project, closes, seconds, words}]. ``done`` names the ones a
+    Stick has started on: their words are dropped here, the file on the project stays."""
+    if not _stick_requester(_signed_in()):
+        raise TenderError("Only the Sticks engine may ask.")
+    said = _get_json("sticks_tender_words", {})
+    over = [r for r in (json.loads(done) if isinstance(done, str) else done or []) if said.get(r, {}).get("words")]
+    for r in over:
+        said[r]["words"] = ""
+    if over:
+        fx.db.set_default("sticks_tender_words", json.dumps(said))
+    waiting = {r: w for r, w in said.items() if w.get("words")}
+    if not waiting:
+        return {"heard": []}
+    kept, projects = _get_json("sticks_tender_briefings", {}), _get_json("sticks_tender_projects", {})
+    about_ = _get_json("sticks_tender_about", {})
+    return {"heard": [dict({k: w[k] for k in ("slug", "by", "seconds", "words")}, recording=r, project=projects.get(w["slug"]) or "",
+                           title=kept.get(w["slug"], {}).get("title") or "", when=kept.get(w["slug"], {}).get("when") or "",
+                           closes=about_.get(w["slug"], {}).get("closes") or "") for r, w in waiting.items()]}
+
+
 SENT_HOW = ("portal", "email", "owner")
 
 
@@ -1131,6 +1266,11 @@ _CMDS = [
                                                         ("how", "portal")], ("POST",)),
     ("api.sticks.tenders.open_project", tender_open_project, [("slug", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.briefings", tender_briefings, [("now", None)], ("POST",)),
+    ("api.sticks.tenders.my_briefings", tender_my_briefings, [], None),
+    ("api.sticks.tenders.briefing_send", tender_briefing_send, [("slug", _R), ("user", _R)], ("POST",)),
+    ("api.sticks.tenders.briefing_words", tender_briefing_words, [("slug", _R), ("words", _R), ("recording", _R),
+                                                                  ("seconds", 0)], ("POST",)),
+    ("api.sticks.tenders.briefings_heard", tender_briefings_heard, [("done", None)], ("POST",)),
     ("api.sticks.tenders.plan", tender_plan, [("slug", _R), ("tasks", _R), ("kind", "tender")], ("POST",)),
 ]
 

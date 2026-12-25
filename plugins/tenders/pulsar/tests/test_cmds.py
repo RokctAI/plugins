@@ -94,8 +94,8 @@ class Tenders(unittest.TestCase):
         names = {p: k["methods"] for p, k in REGISTERED}
         self.assertEqual(set(names), {"api.sticks.tenders." + n for n in (
             "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted",
-            "plan", "open_project", "briefings")})
-        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "briefings"):
+            "plan", "open_project", "briefings", "my_briefings", "briefing_send", "briefing_words", "briefings_heard")})
+        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "briefings", "briefing_send", "briefing_words", "briefings_heard"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
         named = {p for p, k in REGISTERED if k.get("spaces")}  # answer at the platform address, for a picked business
@@ -426,7 +426,7 @@ class BriefingTest(unittest.TestCase):
             "is_it_compulsory": "Yes", "briefing_date_and_time": "2027-01-14 10:00", "briefing_venue": "Municipal Shelter"}
 
     def setUp(self):
-        rows = self.rows = {"Project": {}, "Task": {}}
+        rows = self.rows = {"Project": {}, "Task": {}, "Deleted Document": {}}
         self.items = [dict(self.ROAD)]
 
         class Doc(types.SimpleNamespace):
@@ -611,6 +611,109 @@ class BriefingTest(unittest.TestCase):
         self.look()
         out = m.tender_plan("road", [{"subject": "Attend compulsory briefing"}, {"subject": "Price it"}])
         self.assertEqual((out["added"], out["skipped"]), (["Price it"], ["Attend compulsory briefing"]))
+
+    # -- what was said there (Ray 2026-12-25) --
+
+    def as_person(self, email="owner@example.test"):
+        FX.session.user, STICK["user"] = email, None
+
+    def as_engine(self):
+        FX.session.user, STICK["user"] = "chief@sticks.local", self.OWNER
+
+    def files(self):
+        kept = []
+        _pulsar.http_api = _stub("pulsar.http_api", session_registry=lambda: None)
+
+        def save_file(reg, name, content, is_private=0, attached_to=None, user=None):
+            kept.append((name, content.decode(), is_private, attached_to, user))
+            return {"name": "F-%d" % len(kept)}
+        _pulsar.platform_api_v16 = _stub("pulsar.platform_api_v16", save_file=save_file)
+        return kept
+
+    def test_the_person_sees_their_own_briefings_ahead_and_nobody_elses(self):
+        m.tender_answer("road", "accept")
+        self.look()
+        self.as_person()
+        (b,) = m.tender_my_briefings()["briefings"]
+        self.assertEqual((b["slug"], b["client_id"], b["when"], b["where"], b["must"]),
+                         ("road", self.mine()[0]["client_id"], "2027-01-14 10:00", "Municipal Shelter", True))
+        self.as_person("other@example.test")
+        self.assertEqual(m.tender_my_briefings()["briefings"], [])
+        self.mine()[0]["status"] = "Completed"
+        self.as_person()
+        self.assertEqual(m.tender_my_briefings()["briefings"], [])
+        FX.session.user = "Guest"
+        self.assertEqual(m.tender_my_briefings()["status"], "error")
+
+    def test_the_words_stay_on_the_project_tick_the_task_and_wait_for_the_stick_once(self):
+        files = self.files()
+        m.tender_answer("road", "accept")
+        self.look()
+        self.as_person()
+        said = "The closing date moves to 11 February. Bring three references."
+        self.assertEqual(m.tender_briefing_words("road", said, "rec-1", 3700), {"state": "kept"})
+        self.assertEqual(files, [("Briefing word for word 2027-01-14.txt", said, 1, ("Project", "Project-1"), self.OWNER)])
+        self.assertEqual(self.mine()[0]["status"], "Completed")
+        self.assertEqual(m.tender_briefing_words("road", said, "rec-1", 3700), {"state": "again"})  # a send tried again
+        self.assertEqual(len(files), 1)
+        self.as_engine()
+        (h,) = m.tender_briefings_heard()["heard"]
+        self.assertEqual((h["recording"], h["slug"], h["project"], h["by"], h["seconds"], h["words"], h["when"], h["closes"]),
+                         ("rec-1", "road", "Project-1", self.OWNER, 3700, said, "2027-01-14 10:00", "2027-02-04 12:00"))
+        self.assertEqual(m.tender_briefings_heard(["rec-1"])["heard"], [])
+        self.assertEqual(m.tender_briefings_heard()["heard"], [])
+        self.as_person()
+        self.assertEqual(m.tender_briefing_words("road", said, "rec-1"), {"state": "again"})  # also after it was read
+
+    def test_somebody_else_is_sent_and_then_only_they_have_the_briefing(self):
+        self.files()
+        m.tender_answer("road", "accept")
+        self.look()
+        old = self.mine()[0]["client_id"]
+        self.as_person("other@example.test")
+        self.assertEqual(m.tender_briefing_send("road", "other@example.test")["status"], "error")  # not theirs to give
+        self.as_person()
+        for bad in ("left@example.test", self.OWNER, ""):
+            self.assertEqual(m.tender_briefing_send("road", bad)["status"], "error", bad)
+        self.assertEqual(m.tender_briefing_send("road", "other@example.test"), {"state": "given", "to": "other@example.test"})
+        self.assertEqual(m.tender_my_briefings()["briefings"], [])
+        self.assertEqual(m.tender_briefing_words("road", "words", "r")["status"], "error")
+        (gone,) = [d for d in self.rows["Deleted Document"].values()]
+        self.assertEqual(json.loads(gone["data"])["client_id"], old)  # the giver's phone drops it
+        self.as_person("other@example.test")
+        (b,) = m.tender_my_briefings()["briefings"]
+        self.assertNotEqual(b["client_id"], old)
+        self.assertEqual(m.tender_briefing_words("road", "words", "r"), {"state": "kept"})
+        self.assertEqual(m.tender_briefing_send("road", self.OWNER)["status"], "error")  # been and over
+        self.as_engine()
+        self.assertEqual(m.tender_briefings_heard()["heard"][0]["by"], "other@example.test")
+
+    def test_only_whoever_has_the_briefing_sends_its_words_and_only_the_engine_reads_them(self):
+        files = self.files()
+        m.tender_answer("road", "accept")
+        self.look()
+        for who in ("other@example.test", "left@example.test", "Guest"):
+            self.as_person(who)
+            self.assertEqual(m.tender_briefing_words("road", "words", "r")["status"], "error", who)
+        self.as_engine()  # a Stick puts no words in a tender
+        self.assertEqual(m.tender_briefing_words("road", "words", "r")["status"], "error")
+        self.as_person()
+        for bad in (("gone", "words", "r"), ("road", " ", "r"), ("road", "words", ""), ("road", "x" * (m.MAX_WORDS + 1), "r")):
+            self.assertEqual(m.tender_briefing_words(*bad)["status"], "error")
+        self.assertEqual(files, [])
+        self.assertEqual(m.tender_briefings_heard()["status"], "error")  # a person
+        STICK["user"] = ""
+        self.assertEqual(m.tender_briefings_heard()["status"], "error")  # a Stick nobody signed for
+
+    def test_a_site_without_files_still_gives_the_stick_the_words(self):
+        _pulsar.http_api = _stub("pulsar.http_api", session_registry=lambda: None)
+        _pulsar.platform_api_v16 = _stub("pulsar.platform_api_v16")
+        m.tender_answer("road", "accept")
+        self.look()
+        self.as_person()
+        self.assertEqual(m.tender_briefing_words("road", "Questions until Friday.", "rec-2"), {"state": "kept"})
+        self.as_engine()
+        self.assertEqual(m.tender_briefings_heard()["heard"][0]["words"], "Questions until Friday.")
 
 
 if __name__ == "__main__":
