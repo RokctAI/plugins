@@ -16,4 +16,9 @@ more than one business picks the space at the top of that screen first: each bus
    (`tenders.briefing_words`): a private text file on the project, and the business's Stick reads them
    (`tenders.briefings_heard`).
 
+3. Investors (equity) are off for every business until its owner switches on "Open to investors" on the Tenders and
+   grants screen. Then a Stick may suggest them, at most once in half a year, and only when the rules in
+   `pulsar/equity.py` say yes. The funders are in `pulsar/equity_funders.json`, each with the pages it was read from:
+   read those pages again every six months and change `checked`. Nothing is ever sent to a funder from here.
+
 The Sticks side (the `tenders_*` tools and the portal Submit lock) is built into the Sticks engine.
