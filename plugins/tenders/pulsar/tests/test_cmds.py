@@ -94,13 +94,14 @@ class Tenders(unittest.TestCase):
         names = {p: k["methods"] for p, k in REGISTERED}
         self.assertEqual(set(names), {"api.sticks.tenders." + n for n in (
             "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted",
-            "plan", "open_project")})
-        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project"):
+            "plan", "open_project", "equity_get", "equity_set", "equity_check", "equity_shown", "equity_answer")})
+        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "equity_set",
+                  "equity_check", "equity_shown", "equity_answer"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
         named = {p for p, k in REGISTERED if k.get("spaces")}  # answer at the platform address, for a picked business
         self.assertEqual(named, {"api.sticks.tenders." + n for n in (
-            "prefs_get", "prefs_set", "compliance_get", "compliance_set", "compliance_upload")})
+            "prefs_get", "prefs_set", "compliance_get", "compliance_set", "compliance_upload", "equity_get", "equity_set")})
 
     def test_filters_keep_national_and_drop_closed(self):
         got = [i["slug"] for i in m.matches(ITEMS, {"categories": ["construction"], "provinces": ["Limpopo"]})]

@@ -26,8 +26,10 @@ Ray's rules carried here:
 
 import contextlib
 import datetime as _dt
+import importlib.util as _import_util
 import inspect as _inspect
 import json
+import os as _os
 import re
 
 from pulsar import sdk_fx_v16 as fx
@@ -53,6 +55,18 @@ URGENT_DAYS = 7
 
 class TenderError(Exception):
     """A friendly, user-safe line."""
+
+
+def _beside(name):
+    """A module next to this file: Pulsar loads cmds.py by its path, so a plain import finds none of its neighbours."""
+    path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), name + ".py")
+    spec = _import_util.spec_from_file_location("sticks_tenders_" + name, path)
+    module = _import_util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+equity = _beside("equity")
 
 
 def _kind(kind):
@@ -825,6 +839,149 @@ def tender_compliance_upload(key, name, content, space=None):
     return dict(out, space=picked) if picked else out
 
 
+# -- equity (Ray 2026-12-24: "Yes, build equity") --------------------------------------------------------------
+# The rules are in equity.py. Here: the owner's switch, what the books say, and what came of a suggestion. All of it is
+# kept in the business's own rows, and none of it goes to an investor.
+EQUITY_OPEN = "sticks_equity_open"
+EQUITY_STATE = "sticks_equity_state"
+OWNER_ONLY = "Only the owner of the business can change this."
+
+
+def _people():
+    from pulsar import http_api, stick_access
+    return stick_access, http_api.StoreUsers(http_api.session_registry().store)
+
+
+def _owns(user):
+    """True for the owner of the business, never for a Stick, somebody who works there or a customer."""
+    if _stick_requester(user) is not None:
+        return False
+    stick_access, users = _people()
+    return bool(stick_access.is_owner(users, user))
+
+
+def _runs_the_business(user):
+    """The business's Sticks, its owner and whoever manages it. Not a customer who signed up there, and not staff."""
+    if _stick_requester(user) is not None:
+        return
+    stick_access, users = _people()
+    if not (stick_access.is_owner(users, user) or set(users.roles(user) or ()) & stick_access.MANAGER_ROLES):
+        raise TenderError("Only the people who manage the business see this.")
+
+
+def _equity_open():
+    return _get_json(EQUITY_OPEN, False) is True
+
+
+@_tender_friendly
+def equity_get(space=None):
+    """Whether the owner is open to investors. Off until the owner switches it on."""
+    user = _signed_in()
+    with contextlib.ExitStack() as stack:
+        key = _enter_space(stack, space)
+        _runs_the_business(user)
+        out = {"open": _equity_open(), "can_change": _owns(user)}
+    return dict(out, space=key) if key else out
+
+
+@_tender_friendly
+def equity_set(open, space=None):  # noqa: A002  (the word the app sends)
+    """The owner switches "open to investors" on or off. Nobody else can, and no Stick."""
+    user = _signed_in()
+    if _stick_requester(user) is not None:
+        raise TenderError(OWNER_ONLY)
+    on = open is True or str(open).strip().lower() in ("1", "true", "yes", "on")
+    with contextlib.ExitStack() as stack:
+        key = _enter_space(stack, space, write=True)
+        if not _owns(user):
+            raise TenderError(OWNER_ONLY)
+        fx.db.set_default(EQUITY_OPEN, json.dumps(on))
+        out = {"status": "saved", "open": on, "can_change": True}
+    return dict(out, space=key) if key else out
+
+
+def _book_facts(company, today):
+    """The last twelve months of the business's own books, for equity.decide. Read only."""
+    since = equity.since(today)
+    mine = {"company": company}
+    invoices = fx.get_all("Sales Invoice", filters=dict(mine, docstatus=1, posting_date=[">=", since]), order_by=False,
+                          fields=["posting_date", "base_grand_total", "is_opening"], limit_page_length=0)
+    roots = {a["name"]: a["root_type"] for a in fx.get_all("Account", filters=dict(mine, root_type=["in", ["Income", "Expense"]]),
+                                                           order_by=False, fields=["name", "root_type"], limit_page_length=0)}
+    entries = fx.get_all("GL Entry", filters=dict(mine, posting_date=[">=", since]), order_by=False, limit_page_length=0,
+                         fields=["account", "debit", "credit", "posting_date", "voucher_type", "is_cancelled"])
+    return equity.books(invoices, entries, roots, today)
+
+
+def _equity_no(rule):
+    return {"status": "no", "rule": rule, "why": equity.WHY[rule]}
+
+
+@_tender_friendly
+def equity_check(purpose=None, amount=None, field=None, from_tenders=None, from_grants=None, from_loan=None):
+    """Whether investors may be suggested to the owner now, and what the card says. The Stick names the need; every
+    other fact is worked out here. The books are read last, only when nothing else says no. It suggests nothing by
+    itself: the engine posts the card and then calls equity_shown."""
+    _runs_the_business(_signed_in())
+    if not _equity_open():
+        return _equity_no("closed")
+    state, today = _get_json(EQUITY_STATE, {}), _today()
+    if equity.quiet(state, today):
+        return _equity_no("quiet" if state.get("answer") else "waiting")
+    need, rule = equity.need_of(purpose, amount, field, from_tenders, from_grants, from_loan)
+    if rule:
+        return _equity_no(rule)
+    if equity.gap(need) <= 0:
+        return _equity_no("loan")
+    company = _company()
+    if not company or fx.db.get_value("Company", company, "default_currency") != equity.CURRENCY:
+        return _equity_no("country")
+    offer, rule = equity.decide(need, _book_facts(company, today), equity.funders())
+    if rule:
+        return _equity_no(rule)
+    slug = "equity-" + today
+    fx.db.set_default(EQUITY_STATE, json.dumps({"slug": slug, "offer": offer}))
+    return {"status": "fits", "slug": slug, "offer": offer}
+
+
+@_tender_friendly
+def equity_shown(slug):
+    """The card is in front of the owner: the quiet time starts today."""
+    _runs_the_business(_signed_in())
+    state = _get_json(EQUITY_STATE, {})
+    if not slug or state.get("slug") != slug:
+        raise TenderError("That suggestion is not there any more.")
+    if not state.get("asked"):
+        fx.db.set_default(EQUITY_STATE, json.dumps(dict(state, asked=_today())))
+    return {"status": "saved"}
+
+
+@_tender_friendly
+def equity_answer(slug, answer):
+    """The owner's answer to the card. A yes opens a project to get ready in; it approaches nobody. A yes given after
+    the owner switched investors off again opens nothing."""
+    _runs_the_business(_signed_in())
+    answer = (answer or "").strip().lower()
+    if answer not in ("accept", "decline"):
+        raise TenderError("Answer accept or decline.")
+    state = _get_json(EQUITY_STATE, {})
+    if not slug or state.get("slug") != slug:
+        raise TenderError("That suggestion is not there any more.")
+    if state.get("answer"):
+        return {"status": "already", "answer": state["answer"]}
+    if answer == "accept" and not _equity_open():
+        return _equity_no("closed")
+    fx.db.set_default(EQUITY_STATE, json.dumps(dict(state, asked=state.get("asked") or _today(), answer=answer)))
+    if answer == "decline":
+        return {"status": "declined", "project": None}
+    offer = state["offer"]
+    project = equity.brief(offer, slug)
+    project["name"] = _make_project(project, "suggestion")
+    return {"status": "accepted", "project": {"name": project["name"], "title": project["title"], "for": offer["title"],
+                                              "amount": offer["amount"], "short": offer["short"], "funders": offer["funders"],
+                                              "tasks": [t["title"] for t in project["tasks"]]}}
+
+
 _CMDS = [
     ("api.sticks.tenders.prefs_get", tender_prefs_get, [("kind", "tender"), ("space", None)], None),
     ("api.sticks.tenders.prefs_set", tender_prefs_set, [("kind", "tender"), ("categories", None), ("provinces", None),
@@ -839,6 +996,12 @@ _CMDS = [
                                                         ("how", "portal")], ("POST",)),
     ("api.sticks.tenders.open_project", tender_open_project, [("slug", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.plan", tender_plan, [("slug", _R), ("tasks", _R), ("kind", "tender")], ("POST",)),
+    ("api.sticks.tenders.equity_get", equity_get, [("space", None)], None),
+    ("api.sticks.tenders.equity_set", equity_set, [("open", _R), ("space", None)], ("POST",)),
+    ("api.sticks.tenders.equity_check", equity_check, [("purpose", None), ("amount", None), ("field", None), ("from_tenders", None),
+                                                       ("from_grants", None), ("from_loan", None)], ("POST",)),
+    ("api.sticks.tenders.equity_shown", equity_shown, [("slug", _R)], ("POST",)),
+    ("api.sticks.tenders.equity_answer", equity_answer, [("slug", _R), ("answer", _R)], ("POST",)),
 ]
 
 # Imported last: importing sdk_cmds_v16 loads every SDK and plugin cmds.py.
@@ -848,7 +1011,8 @@ from pulsar import sdk_cmds_v16 as sc  # noqa: E402
 # platform administrator picks one of the businesses he links (Ray 2026-12-19). Ray 2026-12-18: "You choose business
 # all you upload or update is for that business".
 _SPACE_CALLS = {"api.sticks.tenders.prefs_get", "api.sticks.tenders.prefs_set", "api.sticks.tenders.compliance_get",
-                "api.sticks.tenders.compliance_set", "api.sticks.tenders.compliance_upload"}
+                "api.sticks.tenders.compliance_set", "api.sticks.tenders.compliance_upload",
+                "api.sticks.tenders.equity_get", "api.sticks.tenders.equity_set"}
 
 for _path, _fn, _params, _methods in _CMDS:
     _kw = {"spaces": True} if _path in _SPACE_CALLS else {}
