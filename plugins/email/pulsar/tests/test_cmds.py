@@ -273,5 +273,75 @@ class ReadingCosts(unittest.TestCase):
         self.assertRegex(out["message_id"], r"^<[^<>\s]+@acme\.co>$")
 
 
+class OpeningFiles(unittest.TestCase):
+    """Ray 2026-12-24: "Yes, add attachments". The engine gets one file of one email, from the asking person's mailbox."""
+
+    def mail(self, *files):
+        msg = m.build_message("venda@tiles.co", "tumi@acme.co", "Your quote", "See the file.")
+        for name, data in files:
+            msg.add_attachment(data, maintype="application", subtype="pdf", filename=name)
+        return msg.as_bytes()
+
+    def open(self, raw, filename="Quote.pdf", uid="4", box=None, **kw):
+        self.box = box or FakeImap({4: raw})
+        with mock.patch.object(m, "_need", return_value=({"email": "tumi@acme.co"}, "pw")), \
+                mock.patch.object(m, "_imap", return_value=self.box):
+            return m.open_file(uid, filename, **kw)
+
+    def test_the_named_file_comes_whole(self):
+        import base64
+        raw = self.mail(("Terms.pdf", b"terms"), ("Kwotasie \u00eb.pdf", b"%PDF-\x00\xff"))
+        out = self.open(raw, " kwotasie \u00cb.PDF")
+        self.assertEqual((out["status"], out["name"], base64.b64decode(out["data"])), ("ok", "Kwotasie \u00eb.pdf", b"%PDF-\x00\xff"))
+        self.assertTrue(self.box.readonly)
+        self.assertTrue(self.box.out)
+
+    def test_no_such_file_or_several_with_that_name(self):
+        out = self.open(self.mail(("scan.pdf", b"1"), ("scan.pdf", b"2")))
+        self.assertEqual((out["status"], out["attachments"]), ("error", ["scan.pdf", "scan.pdf"]))
+        self.assertIn("2 files have this name", self.open(self.mail(("scan.pdf", b"1"), ("scan.pdf", b"2")), "scan.pdf")["message"])
+        self.assertEqual(self.open(self.mail(("scan.pdf", b"1"), ("scan.pdf", b"2")), "scan.pdf", which_one="2")["data"], "Mg==")
+        self.assertEqual(self.open(self.mail(("scan.pdf", b"1")), "scan.pdf", which_one=5)["status"], "error")
+        self.assertEqual(self.open(self.mail())["message"], "This email has no files.")
+
+    def test_a_file_of_an_email_in_spam_stays_closed(self):
+        raw = self.mail(("Quote.pdf", b"x"))
+        out = self.open(raw, folder="Ongewenst")
+        self.assertIn("in Spam", out["message"])
+        self.assertEqual([a for a in self.box.asked if a[0] == "FETCH"], [])
+        self.assertEqual(self.open(raw, folder="Archive")["status"], "ok")
+
+    def test_a_very_large_email_is_not_fetched(self):
+        class Large(FakeImap):
+            def uid(self, what, *args):
+                self.asked.append((what,) + args)
+                return "OK", [b"1 (UID 4 RFC822.SIZE %d)" % (60 * 1024 * 1024)]
+        out = self.open(b"", box=Large({}))
+        self.assertIn("too large", out["message"])
+        self.assertEqual(len(self.box.asked), 1)
+
+    def test_a_file_over_the_limit_is_said(self):
+        with mock.patch.object(m, "MOST_FILE_BYTES", 3):
+            out = self.open(self.mail(("Quote.pdf", b"1234")))
+        self.assertEqual(out["status"], "error")
+        self.assertNotIn("data", out)
+
+    def test_only_one_email_by_its_number(self):
+        for uid in ("1:*", "4,5", "", None):
+            with mock.patch.object(m, "_need", return_value=({"email": "a@b.co"}, "pw")), mock.patch.object(m, "_imap") as imap:
+                self.assertEqual(m.open_file(uid, "Quote.pdf")["status"], "error")
+                imap.assert_not_called()
+
+    def test_nobody_without_a_mailbox_and_nobody_unknown(self):
+        with mock.patch.object(m, "_load", return_value=(None, None)), mock.patch.object(m, "_imap") as imap:
+            self.assertEqual(m.open_file("4", "Quote.pdf"), {"status": "error", "message": "No mailbox is connected yet."})
+
+            def refused(error_cls):
+                raise error_cls("Nobody asked for this.")
+            with mock.patch.object(m.connector_access, "mailbox_owner", refused):
+                self.assertEqual(m.open_file("4", "Quote.pdf")["status"], "error")
+            imap.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

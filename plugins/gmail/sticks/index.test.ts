@@ -372,3 +372,58 @@ test("incoming asks Gmail nothing when nobody waits", async () => {
   assert.deepEqual(await incoming(ctx, { after: new Date(), threads: [], senders: [], subjects: [] }), []);
   assert.equal(calls.length, 0);
 });
+
+// ---- a file attached to an email -------------------------------------------------------------------------------------
+
+const attached = (name: string, id: string, size = 5) => ({ mimeType: "application/pdf", filename: name, body: { attachmentId: id, size } });
+const withFiles = (files: unknown[], labelIds = ["INBOX"]) => ({ id: "m1", labelIds, payload: { mimeType: "multipart/mixed", parts: [{ mimeType: "text/plain", body: { data: "SGk" } }, ...files] } });
+const opening = () => {
+  const got: Array<{ name: string; data: Uint8Array; start?: unknown; page?: unknown }> = [];
+  return { got, ctx: { ...ctx, openFile: async (f: { name: string; data: Uint8Array }) => (got.push(f), { file: f.name, text: "what it says" }) } };
+};
+
+test("open file fetches the one that was named and gives what it says, never its bytes", async () => {
+  const calls = routeFetch([[/attachments\/A2$/, { data: Buffer.from("%PDF-").toString("base64url") }], [/messages\/m1\?format=full$/, withFiles([attached("Terms.pdf", "A1"), attached("Quote Q-1042.pdf", "A2")])]]);
+  const { got, ctx } = opening();
+  const out = await tool("gmail_open_file").run({ message_id: "m1", filename: " quote q-1042.PDF ", start: 10, page: 2 }, ctx);
+  assert.deepEqual(out, { file: "Quote Q-1042.pdf", text: "what it says" });
+  assert.equal(Buffer.from(got[0].data).toString(), "%PDF-");
+  assert.deepEqual([got[0].start, got[0].page], [10, 2]);
+  assert.equal(calls.length, 2);
+});
+
+test("open file takes a small file that is in the email itself", async () => {
+  routeFetch([[/messages\/m1\?/, withFiles([{ mimeType: "text/csv", filename: "prices.csv", body: { data: Buffer.from("a;b").toString("base64url"), size: 3 } }])]]);
+  const { got, ctx } = opening();
+  await tool("gmail_open_file").run({ message_id: "m1", filename: "prices.csv" }, ctx);
+  assert.equal(Buffer.from(got[0].data).toString(), "a;b");
+});
+
+test("open file says when there is no such file, or several with that name", async () => {
+  const { got, ctx } = opening();
+  routeFetch([[/messages\/m1\?/, withFiles([attached("scan.pdf", "A1"), attached("scan.pdf", "A2")])], [/attachments\/A2$/, { data: "SGk" }]]);
+  assert.deepEqual(await tool("gmail_open_file").run({ message_id: "m1", filename: "quote.pdf" }, ctx), { opened: false, why: "This email has no such file.", attachments: ["scan.pdf", "scan.pdf"] });
+  assert.match((await tool("gmail_open_file").run({ message_id: "m1", filename: "scan.pdf" }, ctx)).why, /2 files have this name/);
+  assert.match((await tool("gmail_open_file").run({ message_id: "m1", filename: "scan.pdf", which_one: 3 }, ctx)).why, /no such file/);
+  assert.equal(got.length, 0);
+  await tool("gmail_open_file").run({ message_id: "m1", filename: "scan.pdf", which_one: 2 }, ctx);
+  assert.equal(got.length, 1);
+  routeFetch([[/messages\/m1\?/, withFiles([])]]);
+  assert.deepEqual(await tool("gmail_open_file").run({ message_id: "m1", filename: "quote.pdf" }, ctx), { opened: false, why: "This email has no files." });
+});
+
+test("open file fetches nothing from Spam, nothing over 20 MB, and nothing where files can't be opened", async () => {
+  const { got, ctx } = opening();
+  const calls = routeFetch([[/messages\/m1\?/, withFiles([attached("quote.pdf", "A1")], ["SPAM"])]]);
+  assert.match((await tool("gmail_open_file").run({ message_id: "m1", filename: "quote.pdf" }, ctx)).why, /Spam/);
+  routeFetch([[/messages\/m1\?/, withFiles([attached("plans.pdf", "A1", 24 * 1024 * 1024)])]]);
+  assert.match((await tool("gmail_open_file").run({ message_id: "m1", filename: "plans.pdf" }, ctx)).why, /20 MB/);
+  await assert.rejects(tool("gmail_open_file").run({ message_id: "m1", filename: "plans.pdf" }, { connection: { access_token: "tok" } }), /can't be opened here/);
+  await assert.rejects(tool("gmail_open_file").run({ message_id: "m1", filename: "plans.pdf" }, { ...ctx, connection: {} }), /not connected/);
+  assert.equal(calls.length, 1);
+  assert.equal(got.length, 0);
+});
+
+test("open file only reads: it needs no approval", () => {
+  assert.equal(tool("gmail_open_file").write, false);
+});
