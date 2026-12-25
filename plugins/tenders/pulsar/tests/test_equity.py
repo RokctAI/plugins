@@ -60,7 +60,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(offer["short"], "R2.7 million")  # 4m less a 500,000 grant and an 800,000 loan
         self.assertEqual([f["key"] for f in offer["funders"]], ["idc", "business_partners", "vumela"])
         self.assertEqual(offer["fit"], ["You're open to investors", "Your books show sales in 12 of the last 12 months",
-                                        "Grants and a loan won't cover it: about R2.7 million is short"])
+                                        "About R2.7 million is still missing after grants and a loan"])
 
     def test_a_new_business_does_not(self):
         self.says("sales", months=3)

@@ -186,7 +186,7 @@ def card(need, left, who, facts):
     brings = [name for n, name in others if n > 0]
     fit = ["You're open to investors", "Your books show sales in %d of the last 12 months" % min(12, facts["sales_months"])]
     short = " and ".join([", ".join(brings[:-1]), brings[-1]] if len(brings) > 1 else brings)
-    fit.append("%s won't cover it: about %s is short" % (short[0].upper() + short[1:], money(left)) if brings
+    fit.append("About %s is still missing after %s" % (money(left), short) if brings
                else "Tenders, grants or a loan won't bring it")
     return {"title": need["purpose"], "amount": money(need["amount"]), "short": money(left),
             "funders": [{k: f[k] for k in ("key", "name", "short", "about", "asks", "website")} for f in who], "fit": fit}
