@@ -1,6 +1,6 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { assertPublicHttps, isPublicIp, setHostResolver, tools } from "./index.ts";
+import { assertPublicHttps, BODY_CHARS, bodyText, htmlText, incoming, isPublicIp, setHostResolver, tools, withoutQuoted } from "./index.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -256,4 +256,93 @@ test("address checks cover private, shared and mapped ranges", () => {
 
 test("assertPublicHttps accepts a public https link", async () => {
   await assertPublicHttps("https://shop.co/u?x=1");
+});
+
+const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64url");
+
+test("search names the sender, subject and date of each email, and says when there are more", async () => {
+  routeFetch([
+    [/messages\?/, { messages: [{ id: "1", threadId: "t1" }, { id: "2", threadId: "t2" }], nextPageToken: "p2" }],
+    [/messages\/1\?/, meta("1", { From: "Ann <ann@x.co>", Subject: "Price", Date: "Mon, 1 Dec 2026" }, ["UNREAD"])],
+    [/messages\/2\?/, meta("2", { From: "Bo <bo@x.co>", Subject: "Re: Price", Date: "Tue, 2 Dec 2026" })],
+  ]);
+  assert.deepEqual(await tool("gmail_search").run({ query: "price" }, ctx), {
+    messages: [
+      { id: "1", threadId: "t1", from: "Ann <ann@x.co>", subject: "Price", date: "Mon, 1 Dec 2026", unread: true },
+      { id: "2", threadId: "t2", from: "Bo <bo@x.co>", subject: "Re: Price", date: "Tue, 2 Dec 2026" },
+    ],
+    more: true,
+  });
+  routeFetch([[/messages\?/, { resultSizeEstimate: 0 }]]);
+  assert.deepEqual(await tool("gmail_search").run({ query: "nothing" }, ctx), { messages: [] });
+});
+
+test("read gives the words, not Gmail's coded parts", async () => {
+  const quoted = "Yes, go ahead.\r\n\r\nOn Mon, 1 Dec 2026 at 09:00, Tumi <tumi@acme.co> wrote:\r\n> 40 chairs, R 12,000.\r\n> Shall we?\r\n";
+  const answer = {
+    id: "m1", threadId: "t1", snippet: "x".repeat(200),
+    payload: {
+      mimeType: "multipart/mixed",
+      headers: [{ name: "From", value: "Ann <ann@x.co>" }, { name: "To", value: "tumi@acme.co" }, { name: "Subject", value: "Re: Quote" }, { name: "DKIM-Signature", value: "y".repeat(3000) }],
+      parts: [
+        { mimeType: "multipart/alternative", parts: [{ mimeType: "text/plain", body: { data: b64(quoted) } }, { mimeType: "text/html", body: { data: b64("<p>Yes</p>") } }] },
+        { mimeType: "application/pdf", filename: "order.pdf", body: { size: 900 } },
+      ],
+    },
+  };
+  routeFetch([[/messages\/m1\?format=full/, answer]]);
+  const out = await tool("gmail_read").run({ message_id: "m1" }, ctx);
+  assert.deepEqual(out, {
+    id: "m1", threadId: "t1", from: "Ann <ann@x.co>", to: "tumi@acme.co", subject: "Re: Quote", body: "Yes, go ahead.", quoted_left_out: true,
+    attachments: [{ name: "order.pdf", type: "application/pdf", bytes: 900 }],
+  });
+  assert.ok(JSON.stringify(out).length * 5 < JSON.stringify(answer).length);
+  routeFetch([[/messages\/m1/, answer]]);
+  assert.match(((await tool("gmail_read").run({ message_id: "m1", with_quoted: true }, ctx)) as { body: string }).body, /40 chairs, R 12,000/);
+});
+
+test("a long email is read in pieces", async () => {
+  const long = "a".repeat(BODY_CHARS) + "the end";
+  routeFetch([[/messages\/m1/, { id: "m1", payload: { mimeType: "text/plain", body: { data: b64(long) } } }]]);
+  const first = (await tool("gmail_read").run({ message_id: "m1" }, ctx)) as { body: string; read_on_from: number };
+  assert.equal(first.body.length, BODY_CHARS);
+  assert.deepEqual(await tool("gmail_read").run({ message_id: "m1", start: first.read_on_from }, ctx), { id: "m1", threadId: undefined, body: "the end" });
+});
+
+test("an email with only HTML is read as words", () => {
+  const html = `<html><head><style>p{color:red}</style></head><body><p>Dear&nbsp;Ann &amp; Bo</p><div>Pay <a href="https://x.co/pay">here</a> or <a href="https://track.co/${"z".repeat(200)}">there</a>&#33;</div>\u200b<script>bad()</script></body></html>`;
+  assert.equal(bodyText({ mimeType: "text/html", body: { data: b64(html) } }), "Dear Ann & Bo\nPay here (https://x.co/pay) or there!");
+  assert.equal(htmlText("a&unknown;b"), "a&unknown;b");
+  // An old mail program's letters, which are no UTF-8.
+  const latin = { mimeType: "text/plain", headers: [{ name: "Content-Type", value: 'text/plain; charset="iso-8859-1"' }], body: { data: Buffer.from("Jos\u00e9", "latin1").toString("base64url") } };
+  assert.equal(bodyText(latin), "José");
+});
+
+test("quoted mail is left out only when it is all there is below", () => {
+  assert.equal(withoutQuoted("Yes\n\nOn Monday, 1 Dec, Ann wrote:\n> Shall we?"), "Yes");
+  assert.equal(withoutQuoted("Hi\n\nOn Monday, 1 Dec, Ann wrote:\n> Shall we?\nYes, on Friday."), "Hi\n\nOn Monday, 1 Dec, Ann wrote:\n> Shall we?\nYes, on Friday.");
+  assert.equal(withoutQuoted("\nOn Monday, 1 Dec, Ann wrote:\n> Shall we?"), "\nOn Monday, 1 Dec, Ann wrote:\n> Shall we?");
+  assert.equal(withoutQuoted("Fine.\n-----Original Message-----\nFrom: Ann\nShall we?"), "Fine.");
+});
+
+test("incoming opens only mail of a conversation, a sender or a subject somebody waits for", async () => {
+  const calls = routeFetch([
+    [/messages\?q=[^&]*from%3Abo/, { messages: [{ id: "4", threadId: "t4" }] }],
+    [/messages\?/, { messages: [{ id: "1", threadId: "t1" }, { id: "2", threadId: "t2" }, { id: "3", threadId: "t1" }, { id: "5", threadId: "t5" }] }],
+    [/messages\/1\?/, meta("1", { From: "Ann <ann@x.co>", Subject: "Re: Quote" })],
+    [/messages\/3\?/, meta("3", { From: "me@acme.co", Subject: "Re: Quote" }, ["SENT"])],
+    [/messages\/5\?/, meta("5", { From: "Mail Delivery Subsystem <mailer-daemon@googlemail.com>", Subject: "Failed", "Auto-Submitted": "auto-replied" })],
+    [/messages\/4\?/, meta("4", { From: "Bo <bo@x.co>", Subject: "Out of office", "Auto-Submitted": "auto-replied" })],
+  ]);
+  const got = await incoming(ctx, { after: new Date("2026-12-01T00:00:00Z"), threads: ["t1", "t5"], senders: ["bo@x.co"], subjects: ["QTN-1"] });
+  assert.deepEqual(got.map((m) => [m.id, m.threadId, m.auto, m.bounced]), [["1", "t1", false, false], ["5", "t5", false, true], ["4", "t4", true, false]]);
+  assert.ok(!calls.some((c) => c.url.includes("/messages/2?")), "somebody else's mail is not opened");
+  assert.match(decodeURIComponent(calls[0].url), /after:1796083200/);
+  assert.match(decodeURIComponent(calls[1].url).replace(/\+/g, " "), /\{from:bo@x\.co subject:"QTN-1"\}/);
+});
+
+test("incoming asks Gmail nothing when nobody waits", async () => {
+  const calls = routeFetch([]);
+  assert.deepEqual(await incoming(ctx, { after: new Date(), threads: [], senders: [], subjects: [] }), []);
+  assert.equal(calls.length, 0);
 });
