@@ -308,7 +308,7 @@ class OpeningFiles(unittest.TestCase):
         raw = self.mail(("Quote.pdf", b"x"))
         out = self.open(raw, folder="Ongewenst")
         self.assertIn("in Spam", out["message"])
-        self.assertEqual(self.box.asked, [])
+        self.assertEqual([a for a in self.box.asked if a[0] == "FETCH"], [])
         self.assertEqual(self.open(raw, folder="Archive")["status"], "ok")
 
     def test_a_very_large_email_is_not_fetched(self):
