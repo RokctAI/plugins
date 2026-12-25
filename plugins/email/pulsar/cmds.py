@@ -26,8 +26,12 @@ Email connector for people without Gmail (Ray, 28 Nov 2026): any mailbox over IM
 Ray's rules:
 - One setup: the user types email and password once; IMAP and SMTP servers are found from the address
   (known providers, then imap./smtp./mail. of the domain). Server fields are a fallback only.
-- No inbox in the platform and no watching of incoming mail. Nothing here polls or stores messages: a Stick
-  reads the mailbox only when asked (search / read), live, and keeps nothing.
+- No inbox in the platform. Nothing here stores messages: a Stick reads the mailbox only when asked (search / read),
+  live, and keeps nothing.
+- Nobody reads along with every email (Ray 2026-12-24: "I don't want sticks to watch every email that comes in it will
+  eat budget of my users"). A Stick waits for the answers to the emails it sent and for senders it was told to wait
+  for. The engine asks for those with incoming, which looks at the top lines of new mail here and hands out only the
+  ones somebody waits for.
 - Sticks never see the password. It is stored encrypted in the Pulsar password store (fx.set_password) and is
   never returned by any cmd.
 - Sending is a write: the Sticks plugin over these cmds marks send as a write, so the Approve/Decline ask card
@@ -58,7 +62,7 @@ STORE = "Sticks Email Account"  # password-store key only; no doctype, no rows o
 connector_access.keeps(STORE)  # a person's mailbox login goes with their account
 TIMEOUT = 20
 MAX_LIMIT = 25
-BODY_CHARS = 20000
+BODY_CHARS = 10000  # of one email at once; the engine cuts any tool's answer at 12,000
 
 # Known providers: domain -> (imap host, imap port, smtp host, smtp port). Port 465 = SSL, 587 = STARTTLS.
 PROVIDERS = {
@@ -272,6 +276,24 @@ def _imap_quote(text):
     return '"%s"' % str(text).replace("\\", "\\\\").replace('"', '\\"')
 
 
+def _for_the_guards(conn, folder, *mails):
+    """What the engine's guards need to know (sticks-server patch 0010), one dict per email: what the server that
+    received it wrote down about who sent it, and that it lies in Spam. That note is not proof, since a server that checks
+    nothing leaves standing whatever the sender wrote there: the engine only ever makes a warning of it."""
+    spam = {}
+    if str(folder or "INBOX").upper() != "INBOX":
+        rows = conn.list('""', _imap_quote(folder))[1] or []
+        if any(b"\\junk" in (r[0] if isinstance(r, tuple) else r or b"").lower() for r in rows):
+            spam = {"labels": ["Junk"]}
+    out = []
+    for h in mails:
+        found = [" ".join(str(v).split()) for v in h.get_all("Authentication-Results") or []]
+        by = [v.split(";")[0].split(" ")[0].lower() for v in found]
+        note = "; ".join(v for v, who in zip(found, by) if who == by[0])
+        out.append({**spam, **({"auth_results_unproven": note} if note else {})})
+    return out
+
+
 @_friendly
 def search(query=None, folder="INBOX", limit=10, unread_only=0):
     """Newest matching messages, headers only. Live on the server; nothing is kept."""
@@ -282,15 +304,18 @@ def search(query=None, folder="INBOX", limit=10, unread_only=0):
         conn.select(_imap_quote(folder or "INBOX"), readonly=True)
         typ, data = run_search(conn, query, unread_only)
         uids = (data[0] or b"").split()[-limit:][::-1]
-        rows = []
+        rows, heads = [], []
         for uid in uids:
-            typ, msg = conn.uid("FETCH", uid, "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)])")
+            typ, msg = conn.uid("FETCH", uid, "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE AUTHENTICATION-RESULTS)])")
             head = next((p[1] for p in msg if isinstance(p, tuple)), b"")
             h = email.message_from_bytes(head)
             flags = b" ".join(p[0] for p in msg if isinstance(p, tuple))
             rows.append({"uid": uid.decode(), "from": _decode(h.get("From")), "to": _decode(h.get("To")),
                          "subject": _decode(h.get("Subject")), "date": h.get("Date"),
                          "unread": b"\\Seen" not in flags})
+            heads.append(h)
+        for row, more in zip(rows, _for_the_guards(conn, folder, *heads)):
+            row.update(more)
         return {"status": "ok", "folder": folder, "messages": rows}
     finally:
         conn.logout()
@@ -305,23 +330,106 @@ def run_search(conn, query, unread_only=0):
     return conn.uid("SEARCH", "CHARSET", "UTF-8", *crit, "TEXT")
 
 
+ENTITIES = {"rsquo": "'", "lsquo": "'", "ldquo": '"', "rdquo": '"', "nbsp": " "}
+
+
+_HIDING = re.compile(
+    r"display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(\.0+)?(?![.\d])|font-size\s*:\s*0(\.0+)?(px|pt|em|rem|%)?(?![.\d])"
+    r"|(?<![-\w])color\s*:\s*(#fff(fff)?\b|white\b|rgba?\(\s*255\s*,\s*255\s*,\s*255)|max-height\s*:\s*0(?![.\d])|transparent", re.I)
+_OPEN = re.compile(r"<([a-z][\w-]*)\b[^>]*>", re.I)
+_ALONE = re.compile(r"(br|hr|img|input|meta|link|area|base|col|embed|source|track|wbr)$", re.I)
+
+
+def _hides(tag):
+    style = re.search(r"""\sstyle\s*=\s*("[^"]*"|'[^']*')""", tag, re.I)
+    return bool(style and _HIDING.search(style.group(1)) or re.search(r"\shidden(?=[\s=>/])", tag, re.I)
+                or re.search(r"""\saria-hidden\s*=\s*["']?true""", tag, re.I))
+
+
+def seen_html(page):
+    """An HTML email without what a person who opens it never sees. The engine does the same for HTML it gets
+    (sticks-server patch 0010); here the HTML becomes plain words, so it has to go first."""
+    out, last, at = [], 0, 0
+    while True:
+        m = _OPEN.search(page, at)
+        if not m:
+            return "".join(out) + page[last:]
+        at = m.end()
+        if not _hides(m.group(0)):
+            continue
+        out.append(page[last:m.start()])
+        if not _ALONE.match(m.group(1)) and not m.group(0).endswith("/>"):
+            depth, end = 1, len(page)
+            for s in re.compile(r"<(/?)%s\b[^>]*>" % re.escape(m.group(1)), re.I).finditer(page, at):
+                depth += -1 if s.group(1) else 0 if s.group(0).endswith("/>") else 1
+                if depth == 0:
+                    end = s.end()
+                    break
+            at = end
+        last = at
+
+
+def html_text(page):
+    """The words of an HTML email. A link keeps its address unless that is the long kind that only counts clicks."""
+    import html
+    page = re.sub(r"(?s)<!--.*?(-->|$)", "", page)
+    page = seen_html(re.sub(
+        r"(?is)<(style|script|head|title|iframe|object|noscript|template|svg)\b.*?(</\1\s*>|\Z)", "", page))
+
+    def link(m):
+        return m.group(2) if len(m.group(1)) > 150 or m.group(1) in m.group(2) else "%s (%s)" % (m.group(2), m.group(1))
+    page = re.sub(r"""(?is)<a\b[^>]*\bhref\s*=\s*["'](https?:[^"']+)["'][^>]*>(.*?)</a\s*>""", link, page)
+    page = re.sub(r"(?i)<(br|/p|/div|/tr|/li|/h[1-6]|/table)\b[^>]*>", "\n", page)
+    page = re.sub(r"(?i)</t[dh]\s*>", " ", page)
+    page = re.sub(r"<[^>]+>", "", page)
+    return html.unescape(re.sub(r"&(\w+);", lambda m: ENTITIES.get(m.group(1).lower(), m.group(0)), page))
+
+
+def tidy(text):
+    """Runs of blanks and empty lines, and the unseen characters newsletters fill up with, only cost credits."""
+    text = re.sub(r"\r\n?", "\n", text)
+    text = re.sub("[\u00ad\u034f\u200b-\u200f\u2060\ufeff]", "", text)
+    text = re.sub(r" ?\n ?", "\n", re.sub(r"[^\S\n]+", " ", text))
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def without_quoted(text):
+    """The new words of a reply, without the earlier emails it quotes below them. Everything stays when somebody wrote
+    between or under the quoted lines, or when there are no words above them."""
+    at = re.search(r"\n(On [^\n]{5,200}(?:\n[^\n]{0,100})? wrote:|-{2,} ?Original Message ?-{2,}|_{10,}\nFrom: )", text)
+    if not at or not text[:at.start()].strip():
+        return text
+    if at.group(1).startswith("On ") and any(li.strip() and not li.startswith(">") for li in text[at.end():].split("\n")):
+        return text
+    return text[:at.start()].strip()
+
+
+def _decoded(part):
+    raw = part.get_payload(decode=True) or b""
+    try:
+        return raw.decode(part.get_content_charset() or "utf-8", "replace")
+    except LookupError:  # a character set nobody knows
+        return raw.decode("utf-8", "replace")
+
+
 def _text_body(msg):
-    if msg.is_multipart():
+    for kind, words in (("text/plain", lambda t: t), ("text/html", html_text)):
         for part in msg.walk():
-            if part.get_content_type() == "text/plain" and not part.get_filename():
-                return part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace")
-        for part in msg.walk():
-            if part.get_content_type() == "text/html":
-                html = part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace")
-                return re.sub(r"<[^>]+>", " ", html)
-        return ""
-    raw = msg.get_payload(decode=True) or b""
-    return raw.decode(msg.get_content_charset() or "utf-8", "replace")
+            if part.get_content_type() == kind and not part.get_filename():
+                text = tidy(words(_decoded(part)))
+                if text:
+                    return text
+    return ""
+
+
+def _yes(value):
+    return str(value or "").strip().lower() in ("1", "true", "yes")
 
 
 @_friendly
-def read(uid, folder="INBOX"):
-    """One message: headers, plain text and attachment names. Read-only: it stays unread on the server."""
+def read(uid, folder="INBOX", with_quoted=0, start=0):
+    """One message: headers, plain text and attachment names. Read-only: it stays unread on the server. The earlier
+    emails quoted below a reply are left out unless asked for, and a long text comes in pieces."""
     cfg, password = _need()
     conn = _imap(cfg, password)
     try:
@@ -332,11 +440,115 @@ def read(uid, folder="INBOX"):
             raise EmailError("That message was not found.")
         msg = email.message_from_bytes(raw)
         files = [_decode(p.get_filename()) for p in msg.walk() if p.get_filename()]
-        return {"status": "ok", "uid": str(uid), "from": _decode(msg.get("From")), "to": _decode(msg.get("To")),
-                "cc": _decode(msg.get("Cc")), "subject": _decode(msg.get("Subject")), "date": msg.get("Date"),
-                "message_id": msg.get("Message-ID"), "body": _text_body(msg)[:BODY_CHARS], "attachments": files}
+        whole = _text_body(msg)
+        text = whole if _yes(with_quoted) else without_quoted(whole)
+        start = max(0, int(start or 0))
+        out = {"status": "ok", "uid": str(uid), "from": _decode(msg.get("From")), "to": _decode(msg.get("To")),
+               "cc": _decode(msg.get("Cc")), "subject": _decode(msg.get("Subject")), "date": msg.get("Date"),
+               "message_id": msg.get("Message-ID"), "body": text[start:start + BODY_CHARS], "attachments": files}
+        out.update(_for_the_guards(conn, folder, msg)[0])
+        if len(text) > start + BODY_CHARS:
+            out["read_on_from"] = start + BODY_CHARS
+        if len(text) < len(whole):
+            out["quoted_left_out"] = True
+        return out
     finally:
         conn.logout()
+
+
+# -- mail a Stick waits for (Ray 2026-12-24: "Yes, build tracking") --------------------------------------------------
+
+LOOK_AT_ONCE = 200
+MOST_IN_A_LOOK = 2000
+_LINES = "FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE"
+_ID = re.compile(r"<[^<>\s]+>")
+
+
+def _list(value):
+    if isinstance(value, str):
+        value = json.loads(value) if value.strip().startswith("[") else [value]
+    return [str(v).strip() for v in value or [] if str(v or "").strip()]
+
+
+def _by_machine(h):
+    """An answer a machine wrote: out of office, "we got your mail"."""
+    return bool(re.match(r"auto-(replied|generated)", h.get("Auto-Submitted") or "", re.I) or h.get("X-Autoreply")
+                or h.get("X-Autorespond") or re.match(r"(auto_reply|bulk|junk)\s*$", (h.get("Precedence") or "").strip(), re.I))
+
+
+def _box_state(conn, name):
+    got = (conn.response(name)[1] or [None])[0]
+    return int(got) if got else None
+
+
+@_friendly
+def incoming(message_ids=None, senders=None, subjects=None, cursor=None, since=None):
+    """The emails that came in since the last look and that somebody waits for: answers to the emails named by their
+    message ids, mail from the senders, and mail with one of the subject words. One sign-in, and only the top lines of
+    new mail are read here; anything else in the mailbox is neither opened nor told. cursor is what the last look gave
+    back; without one it starts from the day of since (YYYY-MM-DD), or from now."""
+    cfg, password = _need()
+    ids, subjects = set(_list(message_ids)), [s.lower() for s in _list(subjects)]
+    senders = {s.lower() for s in _list(senders)}
+    if isinstance(cursor, str):
+        cursor = json.loads(cursor) if cursor.strip() else None
+    conn = _imap(cfg, password)
+    try:
+        conn.select("INBOX", readonly=True)
+        validity, following = _box_state(conn, "UIDVALIDITY"), _box_state(conn, "UIDNEXT")
+        first = 1
+        if cursor and cursor.get("validity") == validity:
+            first = int(cursor.get("next") or 1)
+            if following and following <= first:
+                return {"status": "ok", "messages": [], "cursor": cursor}
+            typ, data = conn.uid("SEARCH", "UID", "%d:*" % first)
+        elif since:
+            day = datetime.date.fromisoformat(str(since)[:10])
+            typ, data = conn.uid("SEARCH", "SINCE", "%d-%s-%d" % (day.day, _MONTHS[day.month - 1], day.year))
+        else:
+            typ, data = conn.uid("SEARCH", "ALL")
+        # "5:*" also gives the newest email when nothing is newer than 5.
+        uids = sorted(u for u in (int(x) for x in (data[0] or b"").split()) if u >= first)
+        if not cursor and not since:
+            return {"status": "ok", "messages": [], "cursor": {"validity": validity, "next": max(uids[-1:] + [0]) + 1}}
+        uids = uids[:MOST_IN_A_LOOK]
+        found = []
+        for i in range(0, len(uids), LOOK_AT_ONCE):
+            some = ",".join(str(u) for u in uids[i:i + LOOK_AT_ONCE]).encode()
+            typ, msg = conn.uid("FETCH", some, "(UID BODY.PEEK[HEADER.FIELDS (%s)])" % _LINES)
+            for part in msg or []:
+                uid = re.search(rb"UID (\d+)", part[0]) if isinstance(part, tuple) else None
+                if uid:
+                    row = _waited_for(conn, uid.group(1).decode(), email.message_from_bytes(part[1]), cfg["email"].lower(),
+                                      ids, senders, subjects)
+                    if row:
+                        found.append(row)
+        return {"status": "ok", "messages": found,
+                "cursor": {"validity": validity, "next": max([first, *(u + 1 for u in uids[-1:])])}}
+    finally:
+        conn.logout()
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _waited_for(conn, uid, h, own, ids, senders, subjects):
+    """One new email as the engine gets it, or None when nobody waits for it."""
+    sender = email.utils.parseaddr(_decode(h.get("From")))[1].lower()
+    if sender == own:
+        return None
+    subject = _decode(h.get("Subject"))
+    answers = [i for i in _ID.findall("%s %s" % (h.get("In-Reply-To") or "", h.get("References") or "")) if i in ids]
+    bounced = bool(re.match(r"(mailer-daemon|postmaster)@", sender))
+    if bounced and not answers and ids:
+        # "Could not be delivered" often names the email it is about only further down.
+        typ, got = conn.uid("FETCH", uid.encode(), "(BODY.PEEK[]<0.65536>)")
+        text = next((p[1] for p in got or [] if isinstance(p, tuple)), b"").decode("utf-8", "replace")
+        answers = [i for i in dict.fromkeys(_ID.findall(text)) if i in ids]
+    if not (answers or sender in senders or any(s in subject.lower() for s in subjects)):
+        return None
+    return {"uid": uid, "message_id": h.get("Message-ID"), "from": _decode(h.get("From")), "sender": sender, "subject": subject,
+            "date": h.get("Date"), "answers": list(dict.fromkeys(answers)), "auto": not bounced and _by_machine(h), "bounced": bounced}
 
 
 MAX_ATTACHMENTS = 10
@@ -399,7 +611,7 @@ def send(to, subject, body, cc=None, in_reply_to=None, attachments=None):
         conn.send_message(msg)
     finally:
         conn.quit()
-    return {"status": "sent", "to": to, "subject": subject,
+    return {"status": "sent", "to": to, "subject": subject, "message_id": msg["Message-ID"],
             "attachments": [p.get_filename() for p in msg.iter_attachments()]}
 
 
@@ -614,7 +826,9 @@ _EMAIL_CMDS = [
     ("status", status, [], None),
     ("disconnect", disconnect, [], ("POST",)),
     ("search", search, [("query", None), ("folder", "INBOX"), ("limit", 10), ("unread_only", 0)], None),
-    ("read", read, [("uid", _R), ("folder", "INBOX")], None),
+    ("read", read, [("uid", _R), ("folder", "INBOX"), ("with_quoted", 0), ("start", 0)], None),
+    ("incoming", incoming, [("message_ids", None), ("senders", None), ("subjects", None), ("cursor", None),
+                            ("since", None)], None),
     ("folders", folders, [], None),
     ("senders", senders, [("folder", "INBOX"), ("limit", 100)], None),
     ("unsubscribe", unsubscribe, [("uid", _R), ("owner_words", _R), ("folder", "INBOX")], ("POST",)),

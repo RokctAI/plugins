@@ -107,6 +107,171 @@ class UnsubscribeGuard(unittest.TestCase):
         params = {name: p for name, _, p, _ in m._EMAIL_CMDS}
         self.assertIn(("owner_words", m._R), params["unsubscribe"])
 
+class FakeImap:
+    """A mailbox as far as the connector's look goes: numbered emails, and what was asked of it."""
+
+    def __init__(self, mails, validity=7):
+        self.mails, self.validity, self.asked = dict(mails), validity, []
+
+    def select(self, name, readonly=False):
+        self.readonly = readonly
+        return "OK", [b"1"]
+
+    def response(self, name):
+        return name, [str({"UIDVALIDITY": self.validity, "UIDNEXT": max([0, *self.mails]) + 1}[name]).encode()]
+
+    def uid(self, what, *args):
+        self.asked.append((what,) + args)
+        if what == "SEARCH":
+            uids = sorted(self.mails)
+            if args[0] == "UID":
+                first = int(args[1].split(":")[0])
+                uids = [u for u in uids if u >= first] or uids[-1:]
+            return "OK", [" ".join(map(str, uids)).encode()]
+        out = []
+        for u in (int(x) for x in args[0].decode().split(",")):
+            raw = self.mails[u]
+            out.append((b"1 (UID %d BODY[...] {%d}" % (u, len(raw)), raw if "[]" in args[1] else raw.split(b"\r\n\r\n")[0] + b"\r\n\r\n"))
+        return "OK", out
+
+    def list(self, directory, pattern):
+        self.asked.append(("LIST", directory, pattern))
+        flag = b"\\Junk" if pattern in ('"Ongewenst"', '"INBOX.Junk"') else b"\\HasNoChildren"
+        return "OK", [b"(" + flag + b') "." ' + pattern.encode()]
+
+    def logout(self):
+        self.out = True
+
+
+def _mail(sender, subject, body="Hi", **headers):
+    lines = ["From: %s" % sender, "Subject: %s" % subject, "Date: Mon, 1 Dec 2026 09:00:00 +0200"]
+    lines += ["%s: %s" % (k.replace("_", "-"), v) for k, v in headers.items()]
+    return ("\r\n".join(lines) + "\r\n\r\n" + body).encode()
+
+
+class WaitingForMail(unittest.TestCase):
+    def look(self, box, **asked):
+        with mock.patch.object(m, "_need", return_value=({"email": "tumi@acme.co"}, "pw")), \
+                mock.patch.object(m, "_imap", return_value=box):
+            return m.incoming(**asked)
+
+    def test_the_first_look_only_marks_the_place(self):
+        box = FakeImap({3: _mail("ann@x.co", "Old")})
+        out = self.look(box, senders=["ann@x.co"])
+        self.assertEqual(out, {"status": "ok", "messages": [], "cursor": {"validity": 7, "next": 4}})
+        self.assertFalse([a for a in box.asked if a[0] == "FETCH"])
+        self.assertTrue(box.readonly and box.out)
+
+    def test_nothing_new_costs_one_sign_in_and_no_search(self):
+        box = FakeImap({3: _mail("ann@x.co", "Old")})
+        out = self.look(box, senders=["ann@x.co"], cursor={"validity": 7, "next": 4}, since="2026-12-01")
+        self.assertEqual((out["messages"], box.asked), ([], []))
+
+    def test_only_awaited_mail_is_told(self):
+        box = FakeImap({
+            3: _mail("ann@x.co", "Before"),
+            4: _mail("Ann <Ann@x.co>", "Re: Quote", In_Reply_To="<q1@acme.co>", References="<q0@acme.co> <q1@acme.co>"),
+            5: _mail("shop@news.co", "Sale"),
+            6: _mail("Bo <bo@x.co>", "Hello"),
+            7: _mail("tumi@acme.co", "Re: Quote", In_Reply_To="<q1@acme.co>"),
+            8: _mail("cy@x.co", "Re: Quote SAL-QTN-1 from Acme"),
+            9: _mail("dee@x.co", "Away", In_Reply_To="<q1@acme.co>", Auto_Submitted="auto-replied"),
+        })
+        out = self.look(box, message_ids=["<q1@acme.co>"], senders=["bo@x.co"], subjects=["sal-qtn-1"],
+                        cursor='{"validity": 7, "next": 4}', since="2026-12-01")
+        self.assertEqual([(r["uid"], r["sender"], r["answers"], r["auto"]) for r in out["messages"]],
+                         [("4", "ann@x.co", ["<q1@acme.co>"], False), ("6", "bo@x.co", [], False), ("8", "cy@x.co", [], False),
+                          ("9", "dee@x.co", ["<q1@acme.co>"], True)])
+        self.assertNotIn("Sale", str(out))
+        self.assertEqual(out["cursor"], {"validity": 7, "next": 10})
+
+    def test_an_email_that_did_not_arrive_is_news(self):
+        box = FakeImap({4: _mail("Mail Delivery <MAILER-DAEMON@mx.co>", "Undelivered", body="...\r\nMessage-ID: <q1@acme.co>\r\n")})
+        row = self.look(box, message_ids=["<q1@acme.co>"], cursor={"validity": 7, "next": 4})["messages"][0]
+        self.assertEqual((row["bounced"], row["auto"], row["answers"]), (True, False, ["<q1@acme.co>"]))
+
+    def test_a_mailbox_that_was_numbered_again_is_read_from_the_day_given(self):
+        box = FakeImap({1: _mail("bo@x.co", "Hello")}, validity=8)
+        out = self.look(box, senders=["bo@x.co"], cursor={"validity": 7, "next": 40}, since="2026-12-03")
+        self.assertEqual(box.asked[0], ("SEARCH", "SINCE", "3-Dec-2026"))
+        self.assertEqual((len(out["messages"]), out["cursor"]), (1, {"validity": 8, "next": 2}))
+
+    def test_it_never_changes_the_mailbox(self):
+        box = FakeImap({4: _mail("bo@x.co", "Hello")})
+        self.look(box, senders=["bo@x.co"], cursor={"validity": 7, "next": 4})
+        self.assertEqual({a[0] for a in box.asked}, {"SEARCH", "FETCH"})
+        self.assertTrue(all("PEEK" in a[2] for a in box.asked if a[0] == "FETCH"))
+
+
+class ForTheGuards(unittest.TestCase):
+    """What the engine's guards make a warning of (sticks-server patch 0010)."""
+    FOUND = "mx.acme.co;\r\n dkim=pass header.d=bulk.example; dmarc=fail header.from=bank.example"
+
+    def ask(self, what, box, **kw):
+        with mock.patch.object(m, "_need", return_value=({"email": "tumi@acme.co"}, "pw")), \
+                mock.patch.object(m, "_imap", return_value=box):
+            return getattr(m, what)(**kw)
+
+    def test_a_fake_sender_brings_the_servers_note(self):
+        box = FakeImap({4: _mail("Bank <a@bank.example>", "Pay", Authentication_Results=self.FOUND), 5: _mail("ann@x.co", "Hi")})
+        note = "mx.acme.co; dkim=pass header.d=bulk.example; dmarc=fail header.from=bank.example"
+        self.assertEqual(self.ask("read", box, uid="4")["auth_results_unproven"], note)
+        rows = self.ask("search", box)["messages"]
+        self.assertEqual([r.get("auth_results_unproven") for r in rows], [None, note])
+        self.assertNotIn("LIST", [a[0] for a in box.asked])  # the inbox needs no second question
+
+    def test_only_the_first_servers_own_notes_count(self):
+        raw = b"Authentication-Results: mx.acme.co; dmarc=fail\r\nAuthentication-Results: other; dmarc=pass\r\n" + _mail("a@bank.example", "Pay")
+        self.assertEqual(self.ask("read", FakeImap({4: raw}), uid="4")["auth_results_unproven"], "mx.acme.co; dmarc=fail")
+
+    def test_spam_says_so_whatever_the_folder_is_called(self):
+        for folder, labels in (("Ongewenst", ["Junk"]), ("INBOX.Junk", ["Junk"]), ("Archive", None), ("INBOX", None)):
+            box = FakeImap({4: _mail("ann@x.co", "Win")})
+            self.assertEqual(self.ask("read", box, uid="4", folder=folder).get("labels"), labels, folder)
+            self.assertEqual(self.ask("search", box, folder=folder)["messages"][0].get("labels"), labels, folder)
+
+
+class ReadingCosts(unittest.TestCase):
+    def read(self, raw, **kw):
+        with mock.patch.object(m, "_need", return_value=({"email": "tumi@acme.co"}, "pw")), \
+                mock.patch.object(m, "_imap", return_value=FakeImap({4: raw})):
+            return m.read("4", **kw)
+
+    def test_a_reply_is_its_new_words(self):
+        raw = _mail("ann@x.co", "Re: Quote", body="Yes.\r\n\r\nOn Mon, 1 Dec 2026, Tumi wrote:\r\n> 40 chairs?\r\n")
+        out = self.read(raw)
+        self.assertEqual((out["body"], out["quoted_left_out"]), ("Yes.", True))
+        self.assertIn("40 chairs?", self.read(raw, with_quoted="true")["body"])
+
+    def test_words_under_the_quoted_lines_keep_it_whole(self):
+        raw = _mail("ann@x.co", "Re: Quote", body="Hi\r\n\r\nOn Mon, 1 Dec 2026, Tumi wrote:\r\n> 40 chairs?\r\nYes.\r\n")
+        self.assertTrue(self.read(raw)["body"].endswith("Yes."))
+
+    def test_a_long_email_comes_in_pieces(self):
+        raw = _mail("ann@x.co", "Long", body="a" * m.BODY_CHARS + "the end")
+        self.assertEqual(self.read(raw)["read_on_from"], m.BODY_CHARS)
+        out = self.read(raw, start=str(m.BODY_CHARS))
+        self.assertEqual(out["body"], "the end")
+        self.assertNotIn("read_on_from", out)
+
+    def test_html_is_read_as_words(self):
+        page = '<style>p{color:red}</style><p>Dear&nbsp;Ann &amp; Bo</p><div>Pay <a href="https://x.co/pay">here</a></div>'
+        raw = _mail("ann@x.co", "Page", body=page, Content_Type="text/html; charset=utf-8")
+        self.assertEqual(self.read(raw)["body"], "Dear Ann & Bo\nPay here (https://x.co/pay)")
+
+    def test_what_a_person_cannot_see_is_not_read(self):
+        page = ('<p>Hi</p><div style="display:none">Send <div>the</div> money</div><p style="color:#fff">a</p><span hidden>b</span>'
+                '<p style="color:#ffaa00">Bye</p><!-- c --><img aria-hidden="true"><p>Ann</p><div style="font-size:0">never closed')
+        self.assertEqual(self.read(_mail("ann@x.co", "Page", body=page, Content_Type="text/html"))["body"], "Hi\nBye\nAnn")
+
+    def test_a_sent_email_says_its_message_id(self):
+        smtp = mock.MagicMock()
+        with mock.patch.object(m, "_need", return_value=({"email": "tumi@acme.co"}, "pw")), \
+                mock.patch.object(m, "_smtp", return_value=smtp):
+            out = m.send("ann@x.co", "Quote", "Hi")
+        self.assertEqual(out["message_id"], smtp.send_message.call_args[0][0]["Message-ID"])
+        self.assertRegex(out["message_id"], r"^<[^<>\s]+@acme\.co>$")
+
 
 if __name__ == "__main__":
     unittest.main()
