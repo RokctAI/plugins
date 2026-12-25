@@ -8,6 +8,13 @@ more than one business picks the space at the top of that screen first: each bus
    opportunities feeds. Without them the Stick says the list is not set up yet.
 2. Submitting a bid is never done from our platform email. A Stick sends a bid only from the owner's own connected
    mailbox (Email plugin) or on the tender portal, each after the owner taps Approve.
+3. A briefing is for a person: when the owner accepts a tender that has one, the project's briefing task becomes the
+   owner's own (Tasks, Mine), with a reminder the morning before. The Sticks engine asks for it (`tenders.briefings`)
+   after an accept and every hour, so a briefing that the listing moves is moved too.
+   They can send somebody else of the business instead (`tenders.briefing_send`): the task and its reminder move to that
+   person's phone. Whoever has the briefing can record it in the Sticks app. Send brings the words only, never the sound
+   (`tenders.briefing_words`): a private text file on the project, and the business's Stick reads them
+   (`tenders.briefings_heard`).
 
 3. Investors (equity) are off for every business until its owner switches on "Open to investors" on the Tenders and
    grants screen. Then a Stick may suggest them, at most once in half a year, and only when the rules in
