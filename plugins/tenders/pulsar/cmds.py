@@ -952,13 +952,13 @@ def tender_my_briefings():
 
 
 @_tender_friendly
-def tender_briefing_send(slug, person):
+def tender_briefing_send(slug, user):
     """Whoever has the briefing gives it to somebody else of the business, who then has its task, its reminder and its
     Record on their own phone. The giver's phone drops its copy. Returns {state: "given", to: their account}."""
     kept, row = _my_briefing(slug)
-    if not str(person or "").strip():
+    if not str(user or "").strip():
         raise TenderError("Say who goes.")
-    me, to = _person(), _owner_account(str(person).strip())
+    me, to = _person(), _owner_account(str(user).strip())
     if to == me:
         raise TenderError("You already have this briefing.")
     if not fx.db.exists("Task", row.get("task")):
@@ -1267,7 +1267,7 @@ _CMDS = [
     ("api.sticks.tenders.open_project", tender_open_project, [("slug", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.briefings", tender_briefings, [("now", None)], ("POST",)),
     ("api.sticks.tenders.my_briefings", tender_my_briefings, [], None),
-    ("api.sticks.tenders.briefing_send", tender_briefing_send, [("slug", _R), ("person", _R)], ("POST",)),
+    ("api.sticks.tenders.briefing_send", tender_briefing_send, [("slug", _R), ("user", _R)], ("POST",)),
     ("api.sticks.tenders.briefing_words", tender_briefing_words, [("slug", _R), ("words", _R), ("recording", _R),
                                                                   ("seconds", 0)], ("POST",)),
     ("api.sticks.tenders.briefings_heard", tender_briefings_heard, [("done", None)], ("POST",)),
