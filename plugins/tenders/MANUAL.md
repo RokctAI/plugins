@@ -11,5 +11,8 @@ more than one business picks the space at the top of that screen first: each bus
 3. A briefing is for a person: when the owner accepts a tender that has one, the project's briefing task becomes the
    owner's own (Tasks, Mine), with a reminder the morning before. The Sticks engine asks for it (`tenders.briefings`)
    after an accept and every hour, so a briefing that the listing moves is moved too.
+   Whoever has the briefing can record it in the Sticks app. Send brings the words only, never the sound
+   (`tenders.briefing_words`): a private text file on the project, and the business's Stick reads them
+   (`tenders.briefings_heard`).
 
 The Sticks side (the `tenders_*` tools and the portal Submit lock) is built into the Sticks engine.
