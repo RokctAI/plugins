@@ -94,8 +94,8 @@ class Tenders(unittest.TestCase):
         names = {p: k["methods"] for p, k in REGISTERED}
         self.assertEqual(set(names), {"api.sticks.tenders." + n for n in (
             "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted",
-            "plan", "open_project")})
-        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project"):
+            "plan", "open_project", "briefings", "my_briefings", "briefing_send", "briefing_words", "briefings_heard")})
+        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "briefings", "briefing_send", "briefing_words", "briefings_heard"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
         named = {p for p, k in REGISTERED if k.get("spaces")}  # answer at the platform address, for a picked business
@@ -417,9 +417,361 @@ class Tenders(unittest.TestCase):
         self.assertEqual(seen, [m.FEED_URL % "tender"])
         self.assertIn("Construction", got["choices"]["categories"])
 
+class BriefingTest(unittest.TestCase):
+    """A tender's briefing goes under the owner's own tasks (Ray 2026-12-24)."""
+
+    OWNER = "owner@example.test"
+    ROAD = {"slug": "road", "title": "Tender Opportunity: THLM/SCM21", "description": "Rehabilitation of roads", "status": "ACTIVE",
+            "category": "Construction", "closing_date": "2027-02-04 12:00", "is_there_a_briefing_session": "Yes",
+            "is_it_compulsory": "Yes", "briefing_date_and_time": "2027-01-14 10:00", "briefing_venue": "Municipal Shelter"}
+
+    def setUp(self):
+        rows = self.rows = {"Project": {}, "Task": {}, "Deleted Document": {}}
+        self.items = [dict(self.ROAD)]
+
+        class Doc(types.SimpleNamespace):
+            def set(self, key, value):
+                setattr(self, key, value)
+
+            def save(self, **_):
+                rows[self.doctype][self.name] = {k: v for k, v in vars(self).items() if k != "doctype"}
+                return self
+
+            def insert(self, **_):
+                self.name = "%s-%d" % (self.doctype, len(rows[self.doctype]) + 1)
+                return self.save()
+
+        def get_doc(what, name=None):
+            return Doc(**what) if name is None else Doc(doctype=what, **rows[what][name])
+
+        def get_all(doctype, filters=None, fields=None, **_):
+            if doctype == "Company":
+                return [{"name": "Acme"}]
+            def fits(row):
+                return all(row.get(k) in v[1] if isinstance(v, list) else row.get(k) == v for k, v in (filters or {}).items())
+            return [dict(r) for r in rows[doctype].values() if fits(r)]
+
+        def set_value(doctype, name, field, value):
+            rows[doctype][name][field] = value
+        in_table = {"DocType": lambda name: name in ("Project", "Task", "Company")}
+        fakes = [
+            (FX.db, "exists", lambda doctype, name=None: in_table.get(doctype, lambda n: n in rows[doctype])(name)),
+            (FX.db, "get_single_value", lambda *a: None), (FX.db, "set_value", set_value),
+            (FX.db, "get_value", lambda doctype, name, field: rows[doctype][name].get(field)),
+            (FX, "get_doc", get_doc), (FX, "get_all", get_all), (FX, "_reg", lambda: types.SimpleNamespace(store=None)),
+            (FX, "now_datetime", lambda: m._dt.datetime(2026, 12, 25, 9)),
+            (_pulsar.connector_access, "works_here", lambda email: email != "left@example.test"),
+            (_pulsar.connector_access, "kept_under", lambda email: "Administrator" if email == "admin@example.test" else email)]
+        for on, name, fake in fakes:
+            self.addCleanup(setattr, on, name, getattr(on, name, None))
+            setattr(on, name, fake)
+        _pulsar.account_email = _stub("pulsar.account_email", find=lambda store, email: None)
+        _pulsar.tenancy = _stub("pulsar.tenancy", enabled=lambda: False)
+        FX.db.defaults.clear()
+        FX.conf["opportunities_tenders_url"] = "https://feed.example.test/tenders.json"
+        FX.requests = types.SimpleNamespace(get=lambda url, timeout: types.SimpleNamespace(
+            raise_for_status=lambda: None, json=lambda: self.items))
+        FX.session.user = "chief@sticks.local"
+        STICK["user"] = self.OWNER
+
+    def look(self, now="2026-12-25T09:00"):
+        out = m.tender_briefings(now)
+        self.assertIn("briefings", out, out)
+        return [(b["slug"], b["state"]) for b in out["briefings"]]
+
+    def mine(self):
+        return [t for t in self.rows["Task"].values() if t.get("client_id")]
+
+    def test_the_projects_own_task_becomes_the_owners_with_date_place_and_a_reminder(self):
+        m.tender_answer("road", "accept")
+        before = len(self.rows["Task"])
+        self.assertEqual(self.mine(), [])
+        self.assertEqual(self.look(), [("road", "given")])
+        self.assertEqual(len(self.rows["Task"]), before)  # the same task, not a second one
+        (task,) = self.mine()
+        self.assertEqual((task["owner"], task["project"], task["status"]), (self.OWNER, "Project-1", "Open"))
+        self.assertTrue(task["client_id"].startswith("briefing-"))
+        self.assertEqual(task["subject"], "Compulsory briefing, Thu 14 Jan, 10:00: Rehabilitation of roads")
+        self.assertEqual((task["exp_end_date"], task["remind_at"]), ("2027-01-14 10:00:00", "2027-01-13 09:00:00"))
+        self.assertEqual([s["subject"] for s in task["subtasks"]], ["Be there at 10:00: Municipal Shelter"])
+        self.assertIn("you must attend", task["subtasks"][0]["instruction"])
+        self.assertEqual(self.look(), [])  # once
+
+    def test_only_the_engine_for_the_owner_may_ask(self):
+        m.tender_answer("road", "accept")
+        for nobody in (None, ""):  # a person, and a Stick that nobody signed for
+            STICK["user"] = nobody
+            self.assertEqual(m.tender_briefings()["status"], "error")
+        STICK["user"] = "left@example.test"
+        self.assertEqual(m.tender_briefings()["status"], "error")
+        FX.session.user = "Guest"
+        self.assertEqual(m.tender_briefings()["status"], "error")
+        self.assertEqual(self.mine(), [])
+
+    def test_the_administrators_task_is_kept_under_the_name_they_sign_in_with(self):
+        m.tender_answer("road", "accept")
+        STICK["user"] = "admin@example.test"
+        self.look()
+        self.assertEqual(self.mine()[0]["owner"], "Administrator")
+        _pulsar.tenancy.enabled = lambda: True
+        self.assertEqual(m._owner_account("admin@example.test"), "admin@example.test")
+
+    def test_nothing_is_given_for_a_decline_a_past_briefing_none_at_all_or_a_deleted_project(self):
+        self.items += [dict(self.ROAD, slug="past", briefing_date_and_time="2026-12-25 08:00"),
+                       dict(self.ROAD, slug="none", is_there_a_briefing_session="No"), dict(self.ROAD, slug="gone"), dict(self.ROAD, slug="done")]
+        m.tender_answer("road", "decline")
+        for slug in ("past", "none", "gone", "done"):
+            m.tender_answer(slug, "accept")
+        projects = json.loads(FX.db.defaults["sticks_tender_projects"])
+        for name, task in list(self.rows["Task"].items()):
+            if task["project"] == projects["gone"]:
+                del self.rows["Task"][name]
+            elif task["project"] == projects["done"]:
+                task["status"] = "Completed"
+        del self.rows["Project"][projects["gone"]]
+        self.assertEqual(self.look(), [])
+        self.assertEqual(self.mine(), [])
+
+    def test_a_tender_with_no_project_still_gives_its_briefing(self):
+        FX.db.set_default("sticks_tender_answers", json.dumps({"road": "accept"}))
+        self.assertEqual(self.look(), [("road", "given")])
+        self.assertIsNone(self.mine()[0].get("project"))
+
+    def test_a_briefing_online_with_its_link_and_one_that_is_optional(self):
+        self.items[0].update(is_it_compulsory="No", briefing_venue="https://teams.microsoft.com/meet/37?p=Lo")
+        m.tender_answer("road", "accept")
+        self.look()
+        (task,) = self.mine()
+        self.assertTrue(task["subject"].startswith("Optional briefing, Thu 14 Jan, 10:00"))
+        self.assertEqual(task["subtasks"][0]["subject"], "Join online at 10:00: the link is below")
+        self.assertIn("Join at https://teams.microsoft.com/meet/37?p=Lo", task["description"])
+        for venue in ("Click https://evil.example.test/teams.microsoft.com/x", "https://teams.microsoft.com.evil.example.test/a"):
+            got = m.briefing_of(dict(self.ROAD, briefing_venue=venue))
+            self.assertEqual(got["link"], "", venue)  # only a meeting's own address is passed on
+            self.assertNotIn("http", got["where"])
+
+    def test_a_briefing_with_no_date_says_to_find_out_and_gets_its_date_later(self):
+        self.items[0]["briefing_date_and_time"] = "N/A"
+        m.tender_answer("road", "accept")
+        self.look()
+        (task,) = self.mine()
+        self.assertIn("no date given", task["subject"])
+        self.assertEqual((task["exp_end_date"], task["remind_at"]), (None, None))
+        self.assertEqual(task["subtasks"][0]["subject"], "Find out when it is. Where: Municipal Shelter")
+        self.items[0]["briefing_date_and_time"] = "2027-01-14 10:00"
+        self.assertEqual(self.look(), [("road", "changed")])
+        self.assertEqual(self.mine()[0]["exp_end_date"], "2027-01-14 10:00:00")
+
+    def test_a_listing_that_moves_its_briefing_moves_the_task_and_its_reminder(self):
+        m.tender_answer("road", "accept")
+        self.look()
+        self.assertEqual(self.look("2027-01-13T09:30"), [("road", "reminder")])
+        kept = self.mine()[0]["client_id"]
+        self.items[0]["briefing_date_and_time"] = "2027-01-20 11:00"
+        self.assertEqual(self.look("2027-01-13T10:30"), [("road", "changed")])
+        (task,) = self.mine()
+        self.assertEqual((task["client_id"], task["exp_end_date"]), (kept, "2027-01-20 11:00:00"))
+        self.assertEqual(self.look("2027-01-19T09:30"), [("road", "reminder")])
+
+    def test_the_reminder_comes_once_and_again_only_when_the_owner_moves_it(self):
+        m.tender_answer("road", "accept")
+        self.look()
+        self.assertEqual(self.look("2027-01-13T08:59"), [])
+        self.items.clear()  # also when the listing has left the list
+        self.assertEqual(self.look("2027-01-13T09:00"), [("road", "reminder")])
+        self.assertEqual(self.look("2027-01-13T10:00"), [])
+        self.mine()[0]["remind_at"] = "2027-01-14 07:00:00"
+        self.assertEqual(self.look("2027-01-14T07:10"), [("road", "reminder")])
+        self.mine()[0]["remind_at"] = "2027-01-14 09:59:00"
+        self.assertEqual(self.look("2027-01-14T10:10"), [])  # over
+
+    def test_a_task_ticked_or_deleted_is_left_alone(self):
+        m.tender_answer("road", "accept")
+        self.look()
+        self.mine()[0]["status"] = "Completed"
+        self.items[0]["briefing_date_and_time"] = "2027-01-20 11:00"
+        self.assertEqual(self.look("2027-01-13T09:30"), [])
+        del self.rows["Task"][self.mine()[0]["name"]]
+        self.assertEqual(self.look("2027-01-13T09:30"), [])
+        self.assertEqual(self.mine(), [])
+
+    def test_a_late_accept_is_reminded_two_hours_before(self):
+        now = m._dt.datetime(2027, 1, 13, 15)
+        self.assertEqual(str(m._remind_at("2027-01-14 10:00", now)), "2027-01-14 08:00:00")
+        self.assertIsNone(m._remind_at("2027-01-14", now))
+        self.assertIsNone(m._remind_at("", now))
+
+    def test_a_briefing_after_the_closing_date_keeps_its_date_in_the_title_only(self):
+        task = m.briefing_task(m.briefing_of(self.ROAD), m._dt.datetime(2026, 12, 25), "2027-01-10 11:00")
+        self.assertIsNone(task["exp_end_date"])
+        self.assertIn("14 Jan", task["subject"])
+
+    def test_the_sticks_plan_does_not_add_the_briefing_again(self):
+        m.tender_answer("road", "accept")
+        self.look()
+        out = m.tender_plan("road", [{"subject": "Attend compulsory briefing"}, {"subject": "Price it"}])
+        self.assertEqual((out["added"], out["skipped"]), (["Price it"], ["Attend compulsory briefing"]))
+
+    # -- what was said there (Ray 2026-12-25) --
+
+    def as_person(self, email="owner@example.test"):
+        FX.session.user, STICK["user"] = email, None
+
+    def as_engine(self):
+        FX.session.user, STICK["user"] = "chief@sticks.local", self.OWNER
+
+    def files(self):
+        kept = []
+        _pulsar.http_api = _stub("pulsar.http_api", session_registry=lambda: None)
+
+        def save_file(reg, name, content, is_private=0, attached_to=None, user=None):
+            kept.append((name, content.decode(), is_private, attached_to, user))
+            return {"name": "F-%d" % len(kept)}
+        _pulsar.platform_api_v16 = _stub("pulsar.platform_api_v16", save_file=save_file)
+        return kept
+
+    def test_the_person_sees_their_own_briefings_ahead_and_nobody_elses(self):
+        m.tender_answer("road", "accept")
+        self.look()
+        self.as_person()
+        (b,) = m.tender_my_briefings()["briefings"]
+        self.assertEqual((b["slug"], b["client_id"], b["when"], b["where"], b["must"]),
+                         ("road", self.mine()[0]["client_id"], "2027-01-14 10:00", "Municipal Shelter", True))
+        self.as_person("other@example.test")
+        self.assertEqual(m.tender_my_briefings()["briefings"], [])
+        self.mine()[0]["status"] = "Completed"
+        self.as_person()
+        self.assertEqual(m.tender_my_briefings()["briefings"], [])
+        FX.session.user = "Guest"
+        self.assertEqual(m.tender_my_briefings()["status"], "error")
+
+    def test_the_words_stay_on_the_project_tick_the_task_and_wait_for_the_stick_once(self):
+        files = self.files()
+        m.tender_answer("road", "accept")
+        self.look()
+        self.as_person()
+        said = "The closing date moves to 11 February. Bring three references."
+        self.assertEqual(m.tender_briefing_words("road", said, "rec-1", 3700), {"state": "kept"})
+        self.assertEqual(files, [("Briefing word for word 2027-01-14.txt", said, 1, ("Project", "Project-1"), self.OWNER)])
+        self.assertEqual(self.mine()[0]["status"], "Completed")
+        self.assertEqual(m.tender_briefing_words("road", said, "rec-1", 3700), {"state": "again"})  # a send tried again
+        self.assertEqual(len(files), 1)
+        self.as_engine()
+        (h,) = m.tender_briefings_heard()["heard"]
+        self.assertEqual((h["recording"], h["slug"], h["project"], h["by"], h["seconds"], h["words"], h["when"], h["closes"]),
+                         ("rec-1", "road", "Project-1", self.OWNER, 3700, said, "2027-01-14 10:00", "2027-02-04 12:00"))
+        self.assertEqual(m.tender_briefings_heard(["rec-1"])["heard"], [])
+        self.assertEqual(m.tender_briefings_heard()["heard"], [])
+        self.as_person()
+        self.assertEqual(m.tender_briefing_words("road", said, "rec-1"), {"state": "again"})  # also after it was read
+
+    def test_somebody_else_is_sent_and_then_only_they_have_the_briefing(self):
+        self.files()
+        m.tender_answer("road", "accept")
+        self.look()
+        old = self.mine()[0]["client_id"]
+        self.as_person("other@example.test")
+        self.assertEqual(m.tender_briefing_send("road", "other@example.test")["status"], "error")  # not theirs to give
+        self.as_person()
+        for bad in ("left@example.test", self.OWNER, ""):
+            self.assertEqual(m.tender_briefing_send("road", bad)["status"], "error", bad)
+        self.assertEqual(m.tender_briefing_send("road", "other@example.test"), {"state": "given", "to": "other@example.test"})
+        self.assertEqual(m.tender_my_briefings()["briefings"], [])
+        self.assertEqual(m.tender_briefing_words("road", "words", "r")["status"], "error")
+        (gone,) = [d for d in self.rows["Deleted Document"].values()]
+        self.assertEqual(json.loads(gone["data"])["client_id"], old)  # the giver's phone drops it
+        self.as_person("other@example.test")
+        (b,) = m.tender_my_briefings()["briefings"]
+        self.assertNotEqual(b["client_id"], old)
+        self.assertEqual(m.tender_briefing_words("road", "words", "r"), {"state": "kept"})
+        self.assertEqual(m.tender_briefing_send("road", self.OWNER)["status"], "error")  # been and over
+        self.as_engine()
+        self.assertEqual(m.tender_briefings_heard()["heard"][0]["by"], "other@example.test")
+
+    def test_only_whoever_has_the_briefing_sends_its_words_and_only_the_engine_reads_them(self):
+        files = self.files()
+        m.tender_answer("road", "accept")
+        self.look()
+        for who in ("other@example.test", "left@example.test", "Guest"):
+            self.as_person(who)
+            self.assertEqual(m.tender_briefing_words("road", "words", "r")["status"], "error", who)
+        self.as_engine()  # a Stick puts no words in a tender
+        self.assertEqual(m.tender_briefing_words("road", "words", "r")["status"], "error")
+        self.as_person()
+        for bad in (("gone", "words", "r"), ("road", " ", "r"), ("road", "words", ""), ("road", "x" * (m.MAX_WORDS + 1), "r")):
+            self.assertEqual(m.tender_briefing_words(*bad)["status"], "error")
+        self.assertEqual(files, [])
+        self.assertEqual(m.tender_briefings_heard()["status"], "error")  # a person
+        STICK["user"] = ""
+        self.assertEqual(m.tender_briefings_heard()["status"], "error")  # a Stick nobody signed for
+
+    def test_a_site_without_files_still_gives_the_stick_the_words(self):
+        _pulsar.http_api = _stub("pulsar.http_api", session_registry=lambda: None)
+        _pulsar.platform_api_v16 = _stub("pulsar.platform_api_v16")
+        m.tender_answer("road", "accept")
+        self.look()
+        self.as_person()
+        self.assertEqual(m.tender_briefing_words("road", "Questions until Friday.", "rec-2"), {"state": "kept"})
+        self.as_engine()
+        self.assertEqual(m.tender_briefings_heard()["heard"][0]["words"], "Questions until Friday.")
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AboutTest(unittest.TestCase):
+    """Ray 2026-12-24: "from inside project a brief of what the tender or grant is about should be there"."""
+    ITEM = {"slug": "s1", "title": "Tender Opportunity: CS 14/2026", "institution": "CAPRICORN DISTRICT MUNICIPALITY",
+            "description": "CS 14/2026: SUPPLY AND DELIVER ICT DESKS TO 12 SCHOOLS IN POLOKWANE UNTIL JUNE 2030",
+            "place_required": "41 Biccard Street, POLOKWANE, POLOKWANE, 0699", "province": "Limpopo", "closing_date": "2027-01-26 11:00",
+            "is_there_a_briefing_session": "Yes", "is_it_compulsory": "Yes", "briefing_date_and_time": "2027-01-11 10:00",
+            "contact_person": "J Doe", "email": "j@example.test", "telephone": "015-000-0000"}
+    GRANT = {"slug": "g1", "title": "Grant Opportunity: Growth fund", "organization": "Enterprise Trust", "deadline": "2027-02-28",
+             "funding_amount": "Up to R500,000", "focus_area": "General"}
+
+    def setUp(self):
+        FX.db.defaults.clear()
+
+    def test_a_tender(self):
+        self.assertEqual(m.about(self.ITEM), {
+            "about": "Supply and deliver ICT desks to 12 schools in Polokwane until June 2030", "issuer": "Capricorn District Municipality",
+            "where": "Polokwane, Limpopo", "closes": "2027-01-26 11:00", "briefing": "2027-01-11 10:00", "must_attend": True})
+
+    def test_only_what_the_list_says(self):
+        bare = {"description": "Supply of pumps", "institution": "N/A", "place_required": "See Documents", "province": "National",
+                "closing_date": "See Documents", "is_there_a_briefing_session": "Yes", "briefing_date_and_time": "N/A", "is_it_compulsory": "Yes"}
+        self.assertEqual(m.about(bare), {"about": "Supply of pumps", "where": "National"})
+        self.assertEqual(m.about({}), {})
+        self.assertEqual(m.about(self.GRANT, "grant"), {"issuer": "Enterprise Trust", "amount": "Up to R500,000", "closes": "2027-02-28"})
+        self.assertEqual(m.about({"organization": "In the business world, transparency", "funding_amount": "EUR", "deadline": "Ongoing"}, "grant"), {})
+
+    def test_long_words_are_cut_at_a_word(self):
+        text = m.about({"description": "Supply of pumps " * 40})["about"]
+        self.assertLessEqual(len(text), m.ABOUT_MAX)
+        self.assertRegex(text, "(Supply|of|pumps)…$")
+
+    def test_kept_for_projects_only_and_once(self):
+        FX.db.defaults["sticks_tender_projects"] = json.dumps({"s1": "PROJ-1", "closed": "PROJ-2"})
+        other = dict(self.ITEM, slug="s2")
+        self.assertEqual(m._keep_about("tender", [self.ITEM, other]), 1)
+        self.assertEqual(list(json.loads(FX.db.defaults["sticks_tender_about"])), ["s1"])
+        self.assertEqual(m._keep_about("tender", [dict(self.ITEM, description="Changed words"), other]), 0)
+        self.assertIn("ICT desks", json.loads(FX.db.defaults["sticks_tender_about"])["s1"]["about"])
+
+    def test_the_accept_and_the_next_look_keep_it(self):
+        old = m._feed, m._make_project
+        m._feed, m._make_project = lambda kind: [self.ITEM, dict(self.ITEM, slug="s0", category="Other")], lambda brief, kind: "PROJ-9"
+        try:
+            m.tender_answer("s1", "accept")
+            self.assertEqual(list(json.loads(FX.db.defaults["sticks_tender_about"])), ["s1"])
+            # one opened before this was kept
+            FX.db.defaults["sticks_tender_projects"] = json.dumps({"s1": "PROJ-9", "s0": "PROJ-1"})
+            FX.db.defaults["sticks_tender_prefs"] = json.dumps({"categories": [], "provinces": ["Limpopo"], "keywords": []})
+            m.tender_matches("tender")
+            self.assertEqual(sorted(json.loads(FX.db.defaults["sticks_tender_about"])), ["s0", "s1"])
+        finally:
+            m._feed, m._make_project = old
 
 
 class GrantCategoryTest(unittest.TestCase):
