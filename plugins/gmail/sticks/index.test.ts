@@ -329,13 +329,14 @@ test("incoming opens only mail of a conversation, a sender or a subject somebody
   const calls = routeFetch([
     [/messages\?q=[^&]*from%3Abo/, { messages: [{ id: "4", threadId: "t4" }] }],
     [/messages\?/, { messages: [{ id: "1", threadId: "t1" }, { id: "2", threadId: "t2" }, { id: "3", threadId: "t1" }, { id: "5", threadId: "t5" }] }],
-    [/messages\/1\?/, meta("1", { From: "Ann <ann@x.co>", Subject: "Re: Quote" })],
+    [/messages\/1\?/, { ...meta("1", { From: "Ann <Ann@x.co>", Subject: "Re: Quote" }), internalDate: "1796090000000" }],
     [/messages\/3\?/, meta("3", { From: "me@acme.co", Subject: "Re: Quote" }, ["SENT"])],
     [/messages\/5\?/, meta("5", { From: "Mail Delivery Subsystem <mailer-daemon@googlemail.com>", Subject: "Failed", "Auto-Submitted": "auto-replied" })],
     [/messages\/4\?/, meta("4", { From: "Bo <bo@x.co>", Subject: "Out of office", "Auto-Submitted": "auto-replied" })],
   ]);
   const got = await incoming(ctx, { after: new Date("2026-12-01T00:00:00Z"), threads: ["t1", "t5"], senders: ["bo@x.co"], subjects: ["QTN-1"] });
   assert.deepEqual(got.map((m) => [m.id, m.threadId, m.auto, m.bounced]), [["1", "t1", false, false], ["5", "t5", false, true], ["4", "t4", true, false]]);
+  assert.deepEqual([got[0].sender, got[0].at], ["ann@x.co", 1796090000000]);
   assert.ok(!calls.some((c) => c.url.includes("/messages/2?")), "somebody else's mail is not opened");
   assert.match(decodeURIComponent(calls[0].url), /after:1796083200/);
   assert.match(decodeURIComponent(calls[1].url).replace(/\+/g, " "), /\{from:bo@x\.co subject:"QTN-1"\}/);

@@ -206,7 +206,8 @@ async function line(m: { id: string; threadId?: string }, ctx: Ctx): Promise<Rec
 // model turn. It asks Gmail for the numbers of the emails that came in since the last look, and opens the first lines of
 // only those that belong to a conversation or a sender somebody waits for.
 
-export type Incoming = { id: string; threadId: string; from: string; subject: string; date: string; auto: boolean; bounced: boolean };
+/** at: when Gmail got it, in milliseconds. */
+export type Incoming = { id: string; threadId: string; from: string; sender: string; subject: string; at: number; auto: boolean; bounced: boolean };
 export type WaitingFor = { after: Date; threads: readonly string[]; senders: readonly string[]; subjects: readonly string[] };
 
 /** An answer a machine wrote: out of office, "we got your mail". */
@@ -236,13 +237,13 @@ export async function incoming(ctx: Ctx, want: WaitingFor): Promise<Incoming[]> 
   const terms = [...want.senders.map((s) => `from:${s}`), ...want.subjects.map((s) => `subject:"${s.replace(/"/g, "")}"`)];
   // A few at a time: Gmail takes a search of limited length.
   for (let i = 0; i < terms.length; i += 25) for (const m of await listed(`${since} {${terms.slice(i, i + 25).join(" ")}}`, ctx)) hits.set(m.id, m);
-  const got = await inTurns([...hits.values()], async (m) => ({ ...(await metadata(m.id, ctx, [...LINE, "Auto-Submitted", "X-Autoreply", "X-Autorespond", "Precedence"])), threadId: m.threadId }));
+  const got = await inTurns([...hits.values()], async (m) => ({ ...(await metadata(m.id, ctx, ["From", "Subject", "Auto-Submitted", "X-Autoreply", "X-Autorespond", "Precedence"])), threadId: m.threadId }));
   return got
     .filter((m) => !m.labelIds?.some((l) => l === "SENT" || l === "DRAFT"))
     .map((m) => {
       const from = header(m, "From");
       const bounced = isBounce(from);
-      return { id: m.id, threadId: m.threadId, from, subject: header(m, "Subject"), date: header(m, "Date"), auto: !bounced && byMachine(m), bounced };
+      return { id: m.id, threadId: m.threadId, from, sender: address(from), subject: header(m, "Subject"), at: Number(m.internalDate ?? 0), auto: !bounced && byMachine(m), bounced };
     });
 }
 
