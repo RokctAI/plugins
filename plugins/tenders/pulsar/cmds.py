@@ -168,6 +168,103 @@ def project_brief(item, profile=None, today=None, kind="tender"):
             "documents": item.get("tender_documents"), "tasks": tasks, "source": item.get("slug")}
 
 
+# What a project's page says its tender or grant is about (Ray 2026-12-24: "from inside project a brief of what the
+# tender or grant is about should be there"). Taken from the public list as it stands, no model: words in capitals are
+# set in small letters, nothing is added. Kept beside the project, because a closed listing leaves the list.
+UNKNOWN = frozenset({"", "n/a", "na", "none", "null", "blank", "tbc", "unknown", "unspecified", "general", "not specified"})
+ABOUT_MAX, FACT_MAX = 300, 160
+CAPITALS = frozenset("AC AI BBBEE CCTV CIDB CNC CSD EIA EPC EPWP ERP GIS GPS HDPE HIV HR HVAC ICT ID IP ISO IT KV KVA LAN LED "
+                     "LPG LV MV MW OEM OHS PC PPE PVC QS RFID SABS SANS SAP SCADA SCM SEZ SLA SMS TB TV UPS UPVC USB UV "
+                     "VAT VIP VPN WAN".split())
+PLACES = ("Bloemfontein Burgersfort Centurion Durban Ekurhuleni Ermelo Gqeberha Johannesburg Kimberley Limpopo Mahikeng Mbombela "
+          "Midrand Mpumalanga Mthatha Musina Nelspruit Pietermaritzburg Polokwane Pretoria Rustenburg Sandton Soweto "
+          "Thohoyandou Tshwane Vhembe Gauteng Eskom Transnet January February March April June July August September October "
+          "November December").split()
+NO_TOWN = re.compile(r"\b(see|refer|various|national|region|all|document|tender\w*|site|stations?|institutions?|bid)\b", re.I)
+
+
+def _known(value):
+    """The list's value as one line, or "" when it says nothing ("N/A", "Unspecified")."""
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    return "" if text.lower().strip(".") in UNKNOWN else text
+
+
+def _clip(text, most):
+    return text if len(text) <= most else text[:most - 1].rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"
+
+
+def _shouts(text):
+    letters = re.sub(r"[^A-Za-z]", "", text)
+    return len(letters) > 3 and sum(c.isupper() for c in letters) / len(letters) > 0.6
+
+
+def _calm(text, names=()):
+    """A text in capitals in small letters; short names (ICT, PPE), places and [names] keep their capitals."""
+    if not _shouts(text):
+        return text
+    known = {w.lower(): w for n in tuple(names) + tuple(PLACES) for w in re.findall(r"[A-Za-z]{4,}", n) if not n.isupper()}
+
+    def word(m):
+        w = m.group(0)
+        if w.upper() in CAPITALS or re.search(r"\d", w) or (len(w) > 1 and not re.search(r"[AEIOUY]", w.upper())):
+            return w.upper() if w.upper() != "KV" else "kV"
+        return known.get(w.lower(), w.lower())
+    out = re.sub(r"[A-Za-z0-9][A-Za-z0-9'’]*", word, text)
+    return out[:1].upper() + out[1:]
+
+
+def _town(item):
+    """Where the work is: the last name in the listing's address and its province ("Polokwane, Limpopo")."""
+    province = _known(item.get("province"))
+    parts = [x.strip(" .") for x in _known(item.get("place_required")).split(",")]
+    while parts and not re.search(r"[A-Za-z]{3}", parts[-1]):  # the postal code
+        parts.pop()
+    town = parts[-1] if parts else ""
+    if len(town) > 30 or re.search(r"\d", town) or NO_TOWN.search(town) or town.lower() in UNKNOWN | {province.lower(), "kzn", "north end"}:
+        town = ""
+    if _shouts(town):
+        town = town.title()
+    return ", ".join(x for x in (town, "" if town and province == "National" else province) if x)
+
+
+def about(item, kind="tender"):
+    """What the project keeps of its listing: {field: text}, only what the list says. ``closes`` and ``briefing`` are
+    yyyy-mm-dd with a time where the list has one."""
+    def day(value):
+        m = re.match(r"\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?", str(value or ""))
+        return m.group(0) if m else ""
+    if _kind(kind) == "grant":
+        amount, issuer = _known(item.get("funding_amount")), _known(item.get("organization"))
+        if re.match(r"(?:In|To|With|As|When|For|From) (?:[a-z]|the )", issuer):  # the start of an article, not a name
+            issuer = ""
+        out = {"about": _known(item.get("about") or item.get("description") or item.get("focus_area")),
+               "issuer": issuer, "amount": amount if re.search(r"\d", amount) else "",
+               "closes": day(item.get("deadline"))}
+    else:
+        issuer = _known(item.get("institution"))
+        where = _town(item)
+        words = re.sub(r"^(?:[A-Za-z]+ )?(?=\S*\d)[\w./-]+(?: \d{4})?\s*[:–]\s+", "", _known(item.get("description") or item.get("about")))
+        out = {"about": _calm(words, (issuer, where)), "issuer": issuer.title() if _shouts(issuer) and " " in issuer else issuer, "where": where,
+               "closes": day(item.get("closing_date"))}
+        if str(item.get("is_there_a_briefing_session", "")).lower() == "yes":
+            out["briefing"] = day(item.get("briefing_date_and_time"))
+            out["must_attend"] = bool(out["briefing"]) and str(item.get("is_it_compulsory", "")).lower() == "yes"
+    out = {k: _clip(v, ABOUT_MAX if k == "about" else FACT_MAX) if isinstance(v, str) else v for k, v in out.items()}
+    return {k: v for k, v in out.items() if v}
+
+
+def _keep_about(kind, items, projects=None):
+    """Keeps what each project's listing says, for the projects that have none yet: at the accept, and for the ones
+    opened before this was kept the next time the list is read. A listing that has closed is gone from the list, so
+    such a project stays without. Returns how many were added."""
+    projects = _get_json("sticks_%s_projects" % kind, {}) if projects is None else projects
+    kept = _get_json("sticks_%s_about" % kind, {})
+    new = {i["slug"]: about(i, kind) for i in items if projects.get(i.get("slug")) and i["slug"] not in kept}
+    if new:
+        fx.db.set_default("sticks_%s_about" % kind, json.dumps(dict(kept, **new)))
+    return len(new)
+
+
 COMPLIANCE_DOCS = (
     ("tax_clearance", "Tax clearance (SARS tax compliance PIN)"),
     ("csd", "CSD registration"),
@@ -511,7 +608,12 @@ def tender_matches(kind="tender"):
     answered = _get_json("sticks_%s_answers" % kind, {})
     profile, today = _compliance(), _today()
     numbers = set(_get_json("sticks_%s_declined_numbers" % kind, []))
-    fresh = [i for i in _feed(kind) if str(i.get("tender_number") or "").strip().lower() not in numbers]
+    listed = _feed(kind)
+    try:
+        _keep_about(kind, listed)
+    except Exception:  # nor does keeping what the projects are about
+        fx.log_error("project about", fx.get_traceback())
+    fresh = [i for i in listed if str(i.get("tender_number") or "").strip().lower() not in numbers]
     found = ranked(matches(fresh, prefs, answered), _get_json("sticks_%s_feedback" % kind, {}), today)
     shown = [dict(it, compliance_gaps=compliance_gaps(it, profile, today, kind)) for it in found[:MAX_MATCHES]]
     return {"kind": kind, "matches": shown, "more": max(0, len(found) - MAX_MATCHES)}
@@ -607,6 +709,7 @@ def _open_project(item, slug, kind):
         projects = _get_json("sticks_%s_projects" % kind, {})
         projects[slug] = name
         fx.db.set_default("sticks_%s_projects" % kind, json.dumps(projects))
+        _keep_about(kind, [item], projects)
     return brief
 
 
