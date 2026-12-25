@@ -379,9 +379,9 @@ test("open file says when there is no such file, or several with that name", asy
   routeFetch([[/messages\/m1\?/, withFiles([attached("scan.pdf", "A1"), attached("scan.pdf", "A2")])], [/attachments\/A2$/, { data: "SGk" }]]);
   assert.deepEqual(await tool("gmail_open_file").run({ message_id: "m1", filename: "quote.pdf" }, ctx), { opened: false, why: "This email has no such file.", attachments: ["scan.pdf", "scan.pdf"] });
   assert.match((await tool("gmail_open_file").run({ message_id: "m1", filename: "scan.pdf" }, ctx)).why, /2 files have this name/);
-  assert.match((await tool("gmail_open_file").run({ message_id: "m1", filename: "scan.pdf", number: 3 }, ctx)).why, /no such file/);
+  assert.match((await tool("gmail_open_file").run({ message_id: "m1", filename: "scan.pdf", which_one: 3 }, ctx)).why, /no such file/);
   assert.equal(got.length, 0);
-  await tool("gmail_open_file").run({ message_id: "m1", filename: "scan.pdf", number: 2 }, ctx);
+  await tool("gmail_open_file").run({ message_id: "m1", filename: "scan.pdf", which_one: 2 }, ctx);
   assert.equal(got.length, 1);
   routeFetch([[/messages\/m1\?/, withFiles([])]]);
   assert.deepEqual(await tool("gmail_open_file").run({ message_id: "m1", filename: "quote.pdf" }, ctx), { opened: false, why: "This email has no files." });

@@ -404,7 +404,7 @@ MOST_MAIL_BYTES = 45 * 1024 * 1024  # as it travels: a file grows by a third, an
 
 
 @_friendly
-def open_file(uid, filename, folder="INBOX", number=None):
+def open_file(uid, filename, folder="INBOX", which_one=None):
     """One attached file, for the Sticks engine: it opens the file and gives the Stick what it says (sticks-server
     open-file.ts); the bytes go no further. Read-only, from the asking person's own mailbox, and nothing is kept."""
     import base64
@@ -428,9 +428,9 @@ def open_file(uid, filename, folder="INBOX", number=None):
     files = [(_decode(p.get_filename()), p) for p in email.message_from_bytes(raw).walk() if p.get_filename()]
     seen = [name for name, _ in files]
     named = [f for f in files if f[0].strip().lower() == str(filename or "").strip().lower()]
-    if len(named) > 1 and not number:
-        return {"status": "error", "message": "%d files have this name: say which with number." % len(named), "attachments": seen}
-    which = max(1, int(number or 1)) - 1
+    if len(named) > 1 and not which_one:
+        return {"status": "error", "message": "%d files have this name: say which with which_one." % len(named), "attachments": seen}
+    which = max(1, int(which_one or 1)) - 1
     if which >= len(named):
         return {"status": "error", "message": "This email has no such file." if files else "This email has no files.", "attachments": seen}
     name, part = named[which]
@@ -813,7 +813,7 @@ _EMAIL_CMDS = [
     ("disconnect", disconnect, [], ("POST",)),
     ("search", search, [("query", None), ("folder", "INBOX"), ("limit", 10), ("unread_only", 0)], None),
     ("read", read, [("uid", _R), ("folder", "INBOX"), ("with_quoted", 0), ("start", 0)], None),
-    ("open_file", open_file, [("uid", _R), ("filename", _R), ("folder", "INBOX"), ("number", None)], None),
+    ("open_file", open_file, [("uid", _R), ("filename", _R), ("folder", "INBOX"), ("which_one", None)], None),
     ("incoming", incoming, [("message_ids", None), ("senders", None), ("subjects", None), ("cursor", None),
                             ("since", None)], None),
     ("folders", folders, [], None),

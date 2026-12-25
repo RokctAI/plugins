@@ -262,8 +262,8 @@ class OpeningFiles(unittest.TestCase):
         out = self.open(self.mail(("scan.pdf", b"1"), ("scan.pdf", b"2")))
         self.assertEqual((out["status"], out["attachments"]), ("error", ["scan.pdf", "scan.pdf"]))
         self.assertIn("2 files have this name", self.open(self.mail(("scan.pdf", b"1"), ("scan.pdf", b"2")), "scan.pdf")["message"])
-        self.assertEqual(self.open(self.mail(("scan.pdf", b"1"), ("scan.pdf", b"2")), "scan.pdf", number="2")["data"], "Mg==")
-        self.assertEqual(self.open(self.mail(("scan.pdf", b"1")), "scan.pdf", number=5)["status"], "error")
+        self.assertEqual(self.open(self.mail(("scan.pdf", b"1"), ("scan.pdf", b"2")), "scan.pdf", which_one="2")["data"], "Mg==")
+        self.assertEqual(self.open(self.mail(("scan.pdf", b"1")), "scan.pdf", which_one=5)["status"], "error")
         self.assertEqual(self.open(self.mail())["message"], "This email has no files.")
 
     def test_a_very_large_email_is_not_fetched(self):
