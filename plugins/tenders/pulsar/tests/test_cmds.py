@@ -94,8 +94,8 @@ class Tenders(unittest.TestCase):
         names = {p: k["methods"] for p, k in REGISTERED}
         self.assertEqual(set(names), {"api.sticks.tenders." + n for n in (
             "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted",
-            "plan", "open_project", "briefings", "my_briefings", "briefing_words", "briefings_heard")})
-        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "briefings", "briefing_words", "briefings_heard"):
+            "plan", "open_project", "briefings", "my_briefings", "briefing_send", "briefing_words", "briefings_heard")})
+        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "briefings", "briefing_send", "briefing_words", "briefings_heard"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
         named = {p for p, k in REGISTERED if k.get("spaces")}  # answer at the platform address, for a picked business
@@ -426,7 +426,7 @@ class BriefingTest(unittest.TestCase):
             "is_it_compulsory": "Yes", "briefing_date_and_time": "2027-01-14 10:00", "briefing_venue": "Municipal Shelter"}
 
     def setUp(self):
-        rows = self.rows = {"Project": {}, "Task": {}}
+        rows = self.rows = {"Project": {}, "Task": {}, "Deleted Document": {}}
         self.items = [dict(self.ROAD)]
 
         class Doc(types.SimpleNamespace):
@@ -664,6 +664,29 @@ class BriefingTest(unittest.TestCase):
         self.assertEqual(m.tender_briefings_heard()["heard"], [])
         self.as_person()
         self.assertEqual(m.tender_briefing_words("road", said, "rec-1"), {"state": "again"})  # also after it was read
+
+    def test_somebody_else_is_sent_and_then_only_they_have_the_briefing(self):
+        self.files()
+        m.tender_answer("road", "accept")
+        self.look()
+        old = self.mine()[0]["client_id"]
+        self.as_person("other@example.test")
+        self.assertEqual(m.tender_briefing_send("road", "other@example.test")["status"], "error")  # not theirs to give
+        self.as_person()
+        for bad in ("left@example.test", self.OWNER, ""):
+            self.assertEqual(m.tender_briefing_send("road", bad)["status"], "error", bad)
+        self.assertEqual(m.tender_briefing_send("road", "other@example.test"), {"state": "given", "to": "other@example.test"})
+        self.assertEqual(m.tender_my_briefings()["briefings"], [])
+        self.assertEqual(m.tender_briefing_words("road", "words", "r")["status"], "error")
+        (gone,) = [d for d in self.rows["Deleted Document"].values()]
+        self.assertEqual(json.loads(gone["data"])["client_id"], old)  # the giver's phone drops it
+        self.as_person("other@example.test")
+        (b,) = m.tender_my_briefings()["briefings"]
+        self.assertNotEqual(b["client_id"], old)
+        self.assertEqual(m.tender_briefing_words("road", "words", "r"), {"state": "kept"})
+        self.assertEqual(m.tender_briefing_send("road", self.OWNER)["status"], "error")  # been and over
+        self.as_engine()
+        self.assertEqual(m.tender_briefings_heard()["heard"][0]["by"], "other@example.test")
 
     def test_only_whoever_has_the_briefing_sends_its_words_and_only_the_engine_reads_them(self):
         files = self.files()
