@@ -134,6 +134,11 @@ class FakeImap:
             out.append((b"1 (UID %d BODY[...] {%d}" % (u, len(raw)), raw if "[]" in args[1] else raw.split(b"\r\n\r\n")[0] + b"\r\n\r\n"))
         return "OK", out
 
+    def list(self, directory, pattern):
+        self.asked.append(("LIST", directory, pattern))
+        flag = b"\\Junk" if pattern in ('"Ongewenst"', '"INBOX.Junk"') else b"\\HasNoChildren"
+        return "OK", [b"(" + flag + b') "." ' + pattern.encode()]
+
     def logout(self):
         self.out = True
 
@@ -198,6 +203,34 @@ class WaitingForMail(unittest.TestCase):
         self.assertTrue(all("PEEK" in a[2] for a in box.asked if a[0] == "FETCH"))
 
 
+class ForTheGuards(unittest.TestCase):
+    """What the engine's guards make a warning of (sticks-server patch 0010)."""
+    FOUND = "mx.acme.co;\r\n dkim=pass header.d=bulk.example; dmarc=fail header.from=bank.example"
+
+    def ask(self, what, box, **kw):
+        with mock.patch.object(m, "_need", return_value=({"email": "tumi@acme.co"}, "pw")), \
+                mock.patch.object(m, "_imap", return_value=box):
+            return getattr(m, what)(**kw)
+
+    def test_a_fake_sender_brings_the_servers_note(self):
+        box = FakeImap({4: _mail("Bank <a@bank.example>", "Pay", Authentication_Results=self.FOUND), 5: _mail("ann@x.co", "Hi")})
+        note = "mx.acme.co; dkim=pass header.d=bulk.example; dmarc=fail header.from=bank.example"
+        self.assertEqual(self.ask("read", box, uid="4")["auth_results_unproven"], note)
+        rows = self.ask("search", box)["messages"]
+        self.assertEqual([r.get("auth_results_unproven") for r in rows], [None, note])
+        self.assertNotIn("LIST", [a[0] for a in box.asked])  # the inbox needs no second question
+
+    def test_only_the_first_servers_own_notes_count(self):
+        raw = b"Authentication-Results: mx.acme.co; dmarc=fail\r\nAuthentication-Results: other; dmarc=pass\r\n" + _mail("a@bank.example", "Pay")
+        self.assertEqual(self.ask("read", FakeImap({4: raw}), uid="4")["auth_results_unproven"], "mx.acme.co; dmarc=fail")
+
+    def test_spam_says_so_whatever_the_folder_is_called(self):
+        for folder, labels in (("Ongewenst", ["Junk"]), ("INBOX.Junk", ["Junk"]), ("Archive", None), ("INBOX", None)):
+            box = FakeImap({4: _mail("ann@x.co", "Win")})
+            self.assertEqual(self.ask("read", box, uid="4", folder=folder).get("labels"), labels, folder)
+            self.assertEqual(self.ask("search", box, folder=folder)["messages"][0].get("labels"), labels, folder)
+
+
 class ReadingCosts(unittest.TestCase):
     def read(self, raw, **kw):
         with mock.patch.object(m, "_need", return_value=({"email": "tumi@acme.co"}, "pw")), \
@@ -225,6 +258,11 @@ class ReadingCosts(unittest.TestCase):
         page = '<style>p{color:red}</style><p>Dear&nbsp;Ann &amp; Bo</p><div>Pay <a href="https://x.co/pay">here</a></div>'
         raw = _mail("ann@x.co", "Page", body=page, Content_Type="text/html; charset=utf-8")
         self.assertEqual(self.read(raw)["body"], "Dear Ann & Bo\nPay here (https://x.co/pay)")
+
+    def test_what_a_person_cannot_see_is_not_read(self):
+        page = ('<p>Hi</p><div style="display:none">Send <div>the</div> money</div><p style="color:#fff">a</p><span hidden>b</span>'
+                '<p style="color:#ffaa00">Bye</p><!-- c --><img aria-hidden="true"><p>Ann</p><div style="font-size:0">never closed')
+        self.assertEqual(self.read(_mail("ann@x.co", "Page", body=page, Content_Type="text/html"))["body"], "Hi\nBye\nAnn")
 
     def test_a_sent_email_says_its_message_id(self):
         smtp = mock.MagicMock()

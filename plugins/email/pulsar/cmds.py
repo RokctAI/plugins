@@ -276,6 +276,24 @@ def _imap_quote(text):
     return '"%s"' % str(text).replace("\\", "\\\\").replace('"', '\\"')
 
 
+def _for_the_guards(conn, folder, *mails):
+    """What the engine's guards need to know (sticks-server patch 0010), one dict per email: what the server that
+    received it wrote down about who sent it, and that it lies in Spam. That note is not proof, since a server that checks
+    nothing leaves standing whatever the sender wrote there: the engine only ever makes a warning of it."""
+    spam = {}
+    if str(folder or "INBOX").upper() != "INBOX":
+        rows = conn.list('""', _imap_quote(folder))[1] or []
+        if any(b"\\junk" in (r[0] if isinstance(r, tuple) else r or b"").lower() for r in rows):
+            spam = {"labels": ["Junk"]}
+    out = []
+    for h in mails:
+        found = [" ".join(str(v).split()) for v in h.get_all("Authentication-Results") or []]
+        by = [v.split(";")[0].split(" ")[0].lower() for v in found]
+        note = "; ".join(v for v, who in zip(found, by) if who == by[0])
+        out.append({**spam, **({"auth_results_unproven": note} if note else {})})
+    return out
+
+
 @_friendly
 def search(query=None, folder="INBOX", limit=10, unread_only=0):
     """Newest matching messages, headers only. Live on the server; nothing is kept."""
@@ -286,15 +304,18 @@ def search(query=None, folder="INBOX", limit=10, unread_only=0):
         conn.select(_imap_quote(folder or "INBOX"), readonly=True)
         typ, data = run_search(conn, query, unread_only)
         uids = (data[0] or b"").split()[-limit:][::-1]
-        rows = []
+        rows, heads = [], []
         for uid in uids:
-            typ, msg = conn.uid("FETCH", uid, "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)])")
+            typ, msg = conn.uid("FETCH", uid, "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE AUTHENTICATION-RESULTS)])")
             head = next((p[1] for p in msg if isinstance(p, tuple)), b"")
             h = email.message_from_bytes(head)
             flags = b" ".join(p[0] for p in msg if isinstance(p, tuple))
             rows.append({"uid": uid.decode(), "from": _decode(h.get("From")), "to": _decode(h.get("To")),
                          "subject": _decode(h.get("Subject")), "date": h.get("Date"),
                          "unread": b"\\Seen" not in flags})
+            heads.append(h)
+        for row, more in zip(rows, _for_the_guards(conn, folder, *heads)):
+            row.update(more)
         return {"status": "ok", "folder": folder, "messages": rows}
     finally:
         conn.logout()
@@ -312,11 +333,48 @@ def run_search(conn, query, unread_only=0):
 ENTITIES = {"rsquo": "'", "lsquo": "'", "ldquo": '"', "rdquo": '"', "nbsp": " "}
 
 
+_HIDING = re.compile(
+    r"display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(\.0+)?(?![.\d])|font-size\s*:\s*0(\.0+)?(px|pt|em|rem|%)?(?![.\d])"
+    r"|(?<![-\w])color\s*:\s*(#fff(fff)?\b|white\b|rgba?\(\s*255\s*,\s*255\s*,\s*255)|max-height\s*:\s*0(?![.\d])|transparent", re.I)
+_OPEN = re.compile(r"<([a-z][\w-]*)\b[^>]*>", re.I)
+_ALONE = re.compile(r"(br|hr|img|input|meta|link|area|base|col|embed|source|track|wbr)$", re.I)
+
+
+def _hides(tag):
+    style = re.search(r"""\sstyle\s*=\s*("[^"]*"|'[^']*')""", tag, re.I)
+    return bool(style and _HIDING.search(style.group(1)) or re.search(r"\shidden(?=[\s=>/])", tag, re.I)
+                or re.search(r"""\saria-hidden\s*=\s*["']?true""", tag, re.I))
+
+
+def seen_html(page):
+    """An HTML email without what a person who opens it never sees. The engine does the same for HTML it gets
+    (sticks-server patch 0010); here the HTML becomes plain words, so it has to go first."""
+    out, last, at = [], 0, 0
+    while True:
+        m = _OPEN.search(page, at)
+        if not m:
+            return "".join(out) + page[last:]
+        at = m.end()
+        if not _hides(m.group(0)):
+            continue
+        out.append(page[last:m.start()])
+        if not _ALONE.match(m.group(1)) and not m.group(0).endswith("/>"):
+            depth, end = 1, len(page)
+            for s in re.compile(r"<(/?)%s\b[^>]*>" % re.escape(m.group(1)), re.I).finditer(page, at):
+                depth += -1 if s.group(1) else 0 if s.group(0).endswith("/>") else 1
+                if depth == 0:
+                    end = s.end()
+                    break
+            at = end
+        last = at
+
+
 def html_text(page):
     """The words of an HTML email. A link keeps its address unless that is the long kind that only counts clicks."""
     import html
-    page = re.sub(r"(?s)<!--.*?-->", "", page)
-    page = re.sub(r"(?is)<(style|script|head|title)\b.*?</\1\s*>", "", page)
+    page = re.sub(r"(?s)<!--.*?(-->|$)", "", page)
+    page = seen_html(re.sub(
+        r"(?is)<(style|script|head|title|iframe|object|noscript|template|svg)\b.*?(</\1\s*>|\Z)", "", page))
 
     def link(m):
         return m.group(2) if len(m.group(1)) > 150 or m.group(1) in m.group(2) else "%s (%s)" % (m.group(2), m.group(1))
@@ -388,6 +446,7 @@ def read(uid, folder="INBOX", with_quoted=0, start=0):
         out = {"status": "ok", "uid": str(uid), "from": _decode(msg.get("From")), "to": _decode(msg.get("To")),
                "cc": _decode(msg.get("Cc")), "subject": _decode(msg.get("Subject")), "date": msg.get("Date"),
                "message_id": msg.get("Message-ID"), "body": text[start:start + BODY_CHARS], "attachments": files}
+        out.update(_for_the_guards(conn, folder, msg)[0])
         if len(text) > start + BODY_CHARS:
             out["read_on_from"] = start + BODY_CHARS
         if len(text) < len(whole):
