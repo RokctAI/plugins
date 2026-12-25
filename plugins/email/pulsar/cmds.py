@@ -769,7 +769,7 @@ _EMAIL_CMDS = [
     ("search", search, [("query", None), ("folder", "INBOX"), ("limit", 10), ("unread_only", 0)], None),
     ("read", read, [("uid", _R), ("folder", "INBOX"), ("with_quoted", 0), ("start", 0)], None),
     ("incoming", incoming, [("message_ids", None), ("senders", None), ("subjects", None), ("cursor", None),
-                            ("since", None)], ("POST",)),
+                            ("since", None)], None),
     ("folders", folders, [], None),
     ("senders", senders, [("folder", "INBOX"), ("limit", 100)], None),
     ("unsubscribe", unsubscribe, [("uid", _R), ("owner_words", _R), ("folder", "INBOX")], ("POST",)),
