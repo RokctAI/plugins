@@ -114,6 +114,27 @@ def matches(items, prefs, answered=()):
     return out
 
 
+# The buyers' list also carries letters about a tender that is over or under way: regret letters, the names of the bidders,
+# awards, cancellations, a longer validity period. Nobody can bid on those, though they have a closing date still ahead. A
+# new closing date, an addendum or a re-advert stays: that tender is open. usesticks.com/funding goes by the same words
+# (isNotice in agent lib/agent-opportunity-cards.ts), so a change here goes there too.
+NOTICE_TITLE = re.compile(
+    r"regret|cancel(?:l?ed|l?ation)?\b|validity|names of bidders|\bnames$|bidders(?:\s?list)?$|^publication\b|bids received"
+    r"|award(?:ed)?$", re.I)
+NOTICE_ABOUT = re.compile("|".join((
+    r"\bregret letter", r"^cancel", r"[-–:(]\s*cancel(?:l?ed|l?ation)?\)?[.\s]*$",
+    r"^publication of (?:bidders?|names|the names|awards?)\b", r"^bidders list", r"^(?:tender |bid )?validity (?:period )?exten",
+    r"^(?:letter to extend|extension of)(?: the)?(?: tender| bid)? validity",
+    r"^(?:notice|notification|letter) of (?:the )?(?:intention to |intent to )?awards?\b", r"^award (?:letter|notice)",
+    r"^notice of (?:un)?successful", r"^bids received", r"^call for public comments?")), re.I)
+
+
+def is_notice(item):
+    """A row of the tender list that tells about a tender and isn't one (agent queue items 824 and 921)."""
+    title = re.sub(r"^(?:#\s*)?(?:Tender Opportunity:)?\s*", "", str(item.get("title") or ""), flags=re.I).strip()
+    return bool(NOTICE_TITLE.search(title) or NOTICE_ABOUT.search(str(item.get("about") or "").strip()))
+
+
 DOCUMENT_LEAD_DAYS = 7  # a document task is due this many days before the closing date, when that is still ahead
 
 
@@ -625,7 +646,8 @@ def tender_matches(kind="tender"):
         _keep_about(kind, listed)
     except Exception:  # nor does keeping what the projects are about
         fx.log_error("project about", fx.get_traceback())
-    fresh = [i for i in listed if str(i.get("tender_number") or "").strip().lower() not in numbers]
+    fresh = [i for i in listed if str(i.get("tender_number") or "").strip().lower() not in numbers
+             and not (kind == "tender" and is_notice(i))]
     found = ranked(matches(fresh, prefs, answered), _get_json("sticks_%s_feedback" % kind, {}), today)
     shown = [dict(it, compliance_gaps=compliance_gaps(it, profile, today, kind)) for it in found[:MAX_MATCHES]]
     return {"kind": kind, "matches": shown, "more": max(0, len(found) - MAX_MATCHES)}
