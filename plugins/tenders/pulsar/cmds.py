@@ -68,6 +68,7 @@ def _beside(name):
 
 
 equity = _beside("equity")
+places = _beside("places")
 
 
 def _kind(kind):
@@ -416,6 +417,35 @@ def _read_text(name, data):
         return ""
 
 
+# The grant list also carries articles of the site it is read from: answers to questions ("How do I find grants for women
+# entrepreneurs?") and example proposals. On 2026-12-26 they were 276 of its 1,060 rows, and most of those without a
+# closing date, so they were raised as grants too.
+ARTICLE_PAGE = re.compile(r"^https?://[^/]+/(?:questions-and-answers|sample-proposals)/", re.I)
+
+
+def is_article(item):
+    """A row of the grant list that is something to read, not money to apply for."""
+    return str(item.get("title") or "").strip().endswith("?") or bool(ARTICLE_PAGE.match(str(item.get("source") or "")))
+
+
+def _our_country():
+    """Two letters of the business's own country, or "" when its records don't say."""
+    try:
+        company = _company()
+        return places.code_of(fx.db.get_value("Company", company, "country") if company else fx.db.get_default("country"))
+    except Exception:  # then every grant is "unclear", which its card says
+        fx.log_error("grant country", fx.get_traceback())
+        return ""
+
+
+def for_us(items, country):
+    """The grants a business in this country may apply for (Ray 2026-12-26: he was offered grants for Indian and
+    Portuguese startups). One for another place is left out. One whose listing doesn't say comes after the ones that do,
+    and carries open_to "unclear", so that its card can say so."""
+    said = [dict(i, open_to=places.open_to(i, country)) for i in items if not is_article(i)]
+    return [i for i in said if i["open_to"] == "yes"] + [i for i in said if i["open_to"] == "unclear"]
+
+
 def compliance_gaps(item, profile, today, kind="tender"):
     """Step 4: what the owner is missing for one tender, as short lines. CIDB counts only for construction. A
     document that lapses before the closing date (or is already lapsed) counts as missing. Empty list means ready.
@@ -553,7 +583,7 @@ def tender_prefs_get(kind="tender", space=None):
         key = _enter_space(stack, space)
         prefs = _get_json("sticks_%s_prefs" % kind, {})
     try:
-        offered = choices(_feed(kind))
+        offered = choices([i for i in _feed(kind) if not (kind == "grant" and is_article(i))])
     except Exception:
         offered = {"categories": [], "provinces": []}
     out = {"kind": kind, "prefs": prefs, "choices": offered}
@@ -649,6 +679,8 @@ def tender_matches(kind="tender"):
     fresh = [i for i in listed if str(i.get("tender_number") or "").strip().lower() not in numbers
              and not (kind == "tender" and is_notice(i))]
     found = ranked(matches(fresh, prefs, answered), _get_json("sticks_%s_feedback" % kind, {}), today)
+    if kind == "grant":
+        found = for_us(found, _our_country())
     shown = [dict(it, compliance_gaps=compliance_gaps(it, profile, today, kind)) for it in found[:MAX_MATCHES]]
     return {"kind": kind, "matches": shown, "more": max(0, len(found) - MAX_MATCHES)}
 
@@ -1194,7 +1226,37 @@ def tender_plan(slug, tasks, kind="tender"):
             for w in waits:
                 task.append("depends_on", {"task": w})
             task.save(ignore_permissions=True)
+    planned = _get_json("sticks_%s_planned" % kind, [])
+    if slug not in planned:
+        fx.db.set_default("sticks_%s_planned" % kind, json.dumps(planned + [slug]))
     return {"status": "planned", "project": project, "added": [m_["subject"] for m_ in made], "skipped": skipped}
+
+
+@_tender_friendly
+def tender_unplanned():
+    """The accepted tenders and grants whose project got no plan of the Stick's (Ray 2026-12-26: the Stick had no tool
+    to plan with, so what he accepted stayed empty). Only those that can still be applied for: listed, not closing in
+    the next days, for this country, and with a project that is there and open. The Sticks engine has each one planned
+    once (tender-asks.ts). Reads only."""
+    _signed_in()
+    today, out = _today(), []
+    for kind in KINDS:
+        projects, planned = _get_json("sticks_%s_projects" % kind, {}), set(_get_json("sticks_%s_planned" % kind, []))
+        planned |= set(_get_json("sticks_%s_submissions" % kind, {}))
+        waiting = {s: p for s, p in projects.items() if p and s not in planned}
+        if not waiting:
+            continue
+        country = _our_country() if kind == "grant" else ""
+        for item in _feed(kind):
+            project, left = waiting.get(item.get("slug")), _days_left(item, today)
+            if not project or (left is not None and left < MIN_DAYS_TO_BID):
+                continue
+            if kind == "grant" and (is_article(item) or places.open_to(item, country) == "no"):
+                continue
+            if not fx.db.exists("Project", project) or fx.db.get_value("Project", project, "status") not in (None, "", "Open"):
+                continue
+            out.append(dict(project_brief(item, None, today, kind), kind=kind, name=project))
+    return {"unplanned": out}
 
 
 def project_docs(brief, kind="tender"):
@@ -1464,6 +1526,7 @@ _CMDS = [
     ("api.sticks.tenders.briefing_words", tender_briefing_words, [("slug", _R), ("words", _R), ("recording", _R),
                                                                   ("seconds", 0)], ("POST",)),
     ("api.sticks.tenders.briefings_heard", tender_briefings_heard, [("done", None)], ("POST",)),
+    ("api.sticks.tenders.unplanned", tender_unplanned, [], ("GET", "POST")),
     ("api.sticks.tenders.plan", tender_plan, [("slug", _R), ("tasks", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.equity_get", equity_get, [("space", None)], None),
     ("api.sticks.tenders.equity_set", equity_set, [("open", _R), ("space", None)], ("POST",)),

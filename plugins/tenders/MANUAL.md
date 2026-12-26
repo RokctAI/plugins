@@ -15,8 +15,14 @@ more than one business picks the space at the top of that screen first: each bus
    person's phone. Whoever has the briefing can record it in the Sticks app. Send brings the words only, never the sound
    (`tenders.briefing_words`): a private text file on the project, and the business's Stick reads them
    (`tenders.briefings_heard`).
+   What a business accepted and its Stick never planned is named by `tenders.unplanned`; the engine has each planned once.
 
-4. Investors (equity) are off for every business until its owner switches on "Open to investors" on the Tenders and
+4. A grant is offered only where the business may apply. The public list has no field for the country, so
+   `pulsar/places.py` reads it from the title, the funder and the funder's web address, against the country of the
+   business's Company. One for another place is left out; one that doesn't say comes last and its card says so. Articles
+   on the grant list ("How do I ...?") are never offered.
+
+5. Investors (equity) are off for every business until its owner switches on "Open to investors" on the Tenders and
    grants screen. Then a Stick may suggest them, at most once in half a year, and only when the rules in
    `pulsar/equity.py` say yes. The funders are in `pulsar/equity_funders.json`, each with the pages it was read from:
    read those pages again every six months and change `checked`. Nothing is ever sent to a funder from here.

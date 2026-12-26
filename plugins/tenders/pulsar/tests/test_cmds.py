@@ -95,7 +95,7 @@ class Tenders(unittest.TestCase):
         self.assertEqual(set(names), {"api.sticks.tenders." + n for n in (
             "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted",
             "plan", "open_project", "briefings", "my_briefings", "briefing_send", "briefing_words", "briefings_heard",
-            "equity_get", "equity_set", "equity_check", "equity_shown", "equity_answer")})
+            "equity_get", "equity_set", "equity_check", "equity_shown", "equity_answer", "unplanned")})
         for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "briefings", "briefing_send", "briefing_words",
                   "briefings_heard", "equity_set", "equity_check", "equity_shown", "equity_answer"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
@@ -306,6 +306,68 @@ class Tenders(unittest.TestCase):
         finally:
             m._feed = old
 
+    # Rows of the public list as they stood on 2026-12-26: (what the grant is, its funder, its page, for a business here).
+    GRANTS = (
+        ("InovIA: Vouchers for Innovation Program (Portugal)", "FCT", "https://www.fct.pt/financiamento/", "no"),
+        ("CFAs: FinGlobe Open Challenge Programme 3.0 for Indian Startups", "Sayuj", "https://sayuj.net/contest-detail", "no"),
+        ("Apply for Dubbing High-Quality Foreign Children\u2019s Films", "Nederlands Filmfonds", "https://www.filmfonds.nl/subsidies/", "no"),
+        ("Broadband Expansion", "FFG", "https://www.ffg.at/Breitband2030/", "no"),
+        ("Call for Defence Electronics Manufacturing Support", "European Commission", "https://ec.europa.eu/info/", "no"),
+        ("Call for Expression of Interest for Tech-Savvy SMEs", "Mantra", "https://mantra-project.eu/", "no"),
+        ("Expanding into International Markets (Canada)", "Government of Canada", "https://agriculture.canada.ca/en", "no"),
+        ("Energy Transition Challenge Fund \u2013 Nigeria: Commercial Window", "AECF (Africa Enterprise Challenge Fund)", "https://www.aecfafrica.org/", "no"),
+        ("West African Food Fund", "Trust", "https://trust.org/", "no"),
+        ("Relief for shops in South Sudan", "Trust", "https://trust.org/", "no"),
+        ("Women\u2019s Health Innovation Challenge (South Africa)", "Unspecified", "https://fund.org/", "yes"),
+        ("Pan-African Incubation Programme for AgriTech Startups", "United Nations", "https://www.undp.org/ghana/press-releases/", "yes"),
+        ("U.S.-Africa Strategic Investment Program", "Grants.gov", "https://www.grants.gov/", "yes"),
+        ("Small Business Fund for the SADC region", "Unspecified", "https://fund.org/", "yes"),
+        ("Call for CreativeTech Startups to join Timbuktoo Launchpad", "United Nations", "https://www.undp.org/south-africa/press-releases/x", "yes"),
+        ("Women in Business Fund", "Trust", "https://www.trust.co.za/apply", "yes"),
+        ("Fintech prize, open to founders worldwide", "Trust", "https://trust.org/", "yes"),
+        ("Ventures Growth Funding for Start-ups", "German Corporation for International Cooperation", "https://www.developpp.de/", "unclear"),
+        ("Contact us about the Start Path Fintech Program", "Mastercard", "https://www.mastercard.com/global/en/", "unclear"),
+        ("Fast-Track To Impact Programme", "ProVeg Incubator", "https://proveg.io/incubator/", "unclear"),
+    )
+
+    def _grants(self, country="South Africa"):
+        feed = [{"slug": "2026-12-31_%d" % n, "title": "Grant Opportunity: " + t, "organization": o, "applying_link": link, "deadline": "2026-12-31",
+                 "category": "General", "source": "https://list.example.test/grant/x"} for n, (t, o, link, _w) in enumerate(self.GRANTS)]
+        feed.append({"slug": "q", "title": "Grant Opportunity: How do I find grants for women entrepreneurs?", "deadline": "Ongoing", "source": "N/A"})
+        feed.append({"slug": "p", "title": "Grant Opportunity: Wellness at Work: Employee Wellness Program Proposal", "deadline": "Ongoing",
+                     "source": "https://list.example.test/sample-proposals/wellness/"})
+        old = (m._feed, m._company, getattr(FX.db, "get_value", None))
+        m._feed, m._company = (lambda kind: feed), (lambda: "Ours")
+        FX.db.get_value = lambda doctype, name, field: country if (doctype, name, field) == ("Company", "Ours", "country") else None
+        try:
+            m.tender_prefs_set(kind="grant")
+            return m.tender_matches("grant")["matches"], m.tender_prefs_get("grant")["choices"]["categories"]
+        finally:
+            m._feed, m._company, FX.db.get_value = old
+
+    def test_a_grant_for_another_country_is_not_offered(self):
+        """Ray 2026-12-26: "Challenge Programme 3.0 for Indian Startups" and "InovIA (Portugal)" were offered to him."""
+        got, _cats = self._grants()
+        said = {i["title"].replace("Grant Opportunity: ", ""): i["open_to"] for i in got}
+        for title, _o, _l, want in self.GRANTS:
+            self.assertEqual(said.get(title, "no"), want, title)
+        # the ones that say so come first
+        self.assertEqual([i["open_to"] for i in got], sorted((i["open_to"] for i in got), reverse=True))
+
+    def test_an_article_is_no_grant(self):
+        got, _cats = self._grants()
+        self.assertFalse({"q", "p"} & {i["slug"] for i in got})
+
+    def test_a_business_abroad_gets_its_own(self):
+        got, _cats = self._grants("Portugal")
+        self.assertIn("Grant Opportunity: " + self.GRANTS[0][0], [i["title"] for i in got])
+        self.assertNotIn("Grant Opportunity: " + self.GRANTS[10][0], [i["title"] for i in got])
+
+    def test_without_a_known_country_nothing_is_left_out_unsaid(self):
+        got, _cats = self._grants("")
+        self.assertEqual({i["open_to"] for i in got}, {"unclear"})
+        self.assertEqual(len(got), len(self.GRANTS))
+
     def test_accept_once_then_submitted(self):
         out = m.tender_answer("a", "accept")
         self.assertEqual(out["status"], "accepted")
@@ -395,6 +457,36 @@ class Tenders(unittest.TestCase):
         self._site()  # no company, so the accept makes no project
         m.tender_answer("a", "accept")
         self.assertIn("no project", m.tender_plan("a", [{"subject": "Price it"}])["message"])
+
+    def test_what_was_accepted_and_never_planned_is_named_until_it_is(self):
+        """Ray 2026-12-26: "tenders_plan isn't available", so what he had accepted stayed without a plan."""
+        rows = [("road", "tender", {"closing_date": "2026-12-20"}), ("late", "tender", {"closing_date": "2026-12-02"}),
+                ("gone", "tender", {"closing_date": "2026-12-20"}), ("sent", "tender", {"closing_date": "2026-12-20"}),
+                ("over", "tender", {"closing_date": "2026-12-20"}), ("never", "tender", {"closing_date": "2026-12-20"}),
+                ("women", "grant", {"title": "Women in business (South Africa)", "deadline": "Ongoing", "applying_link": "https://fund.org/apply"}),
+                ("porto", "grant", {"title": "InovIA (Portugal)", "deadline": "2026-12-31"})]
+        feeds = {k: [dict(x, slug=slug, title=x.get("title", "Tender Opportunity: " + slug)) for slug, kind, x in rows if kind == k] for k in m.KINDS}
+        d = FX.db.defaults
+        d["sticks_tender_projects"] = json.dumps({s: "P-" + s for s in ("road", "late", "gone", "sent", "over")})
+        d["sticks_tender_submissions"] = json.dumps({"sent": {}})
+        d["sticks_grant_projects"] = json.dumps({"women": "P-women", "porto": "P-porto"})
+        old = (m._feed, m._our_country, FX.db.exists, getattr(FX.db, "get_value", None))
+        m._feed, m._our_country = feeds.__getitem__, (lambda: "ZA")
+        FX.db.exists = lambda doctype, name=None: name != "P-gone"
+        FX.db.get_value = lambda doctype, name, field: "Completed" if name == "P-over" else "Open"
+        before = dict(d)
+        try:
+            got = m.tender_unplanned()["unplanned"]
+            self.assertEqual([(i["kind"], i["source"], i["name"]) for i in got], [("tender", "road", "P-road"), ("grant", "women", "P-women")])
+            self.assertEqual((got[1]["title"], got[1]["link"]), ("Women in business (South Africa)", "https://fund.org/apply"))
+            self.assertEqual(d, before)  # it only reads
+            d["sticks_tender_planned"] = json.dumps(["road"])
+            self.assertEqual([i["source"] for i in m.tender_unplanned()["unplanned"]], ["women"])
+            FX.session.user = "Guest"
+            self.assertEqual(m.tender_unplanned()["status"], "error")
+        finally:
+            FX.session.user = "owner@example.test"
+            m._feed, m._our_country, FX.db.exists, FX.db.get_value = old
 
     def test_an_earlier_accept_gets_its_project_once(self):
         saved = self._site(companies=["Acme"])
@@ -640,6 +732,7 @@ class BriefingTest(unittest.TestCase):
         m.tender_answer("road", "accept")
         self.look()
         out = m.tender_plan("road", [{"subject": "Attend compulsory briefing"}, {"subject": "Price it"}])
+        self.assertEqual(json.loads(FX.db.get_default("sticks_tender_planned")), ["road"])
         self.assertEqual((out["added"], out["skipped"]), (["Price it"], ["Attend compulsory briefing"]))
 
     # -- what was said there (Ray 2026-12-25) --
