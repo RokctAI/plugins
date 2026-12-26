@@ -7,8 +7,16 @@
   "job": "files",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["gdrive_search_files", "gdrive_read_file", "gdrive_create_folder", "gdrive_create_text_file"]}
+    "pulsar": { "module": "pulsar/cmds.py" },
+    "sticks": {
+      "entry": "sticks/index.ts",
+      "tools": [
+        "gdrive_search_files",
+        "gdrive_read_file",
+        "gdrive_create_folder",
+        "gdrive_create_text_file"
+      ]
+    }
   },
   "auth": "oauth2",
   "platform_keys": ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
@@ -26,10 +34,22 @@
     "sign_in_host": "google.com",
     "prompts": ["Find last month's quote for this customer"],
     "tools": [
-      {"name": "gdrive_search_files", "title": "Search your files", "asks": false},
-      {"name": "gdrive_read_file", "title": "Read a file", "asks": false},
-      {"name": "gdrive_create_folder", "title": "Make a folder", "asks": true},
-      {"name": "gdrive_create_text_file", "title": "Make a document", "asks": true}
+      {
+        "name": "gdrive_search_files",
+        "title": "Search your files",
+        "asks": false
+      },
+      { "name": "gdrive_read_file", "title": "Read a file", "asks": false },
+      {
+        "name": "gdrive_create_folder",
+        "title": "Make a folder",
+        "asks": true
+      },
+      {
+        "name": "gdrive_create_text_file",
+        "title": "Make a document",
+        "asks": true
+      }
     ]
   }
 }

@@ -12,9 +12,16 @@
       "max": 75000000,
       "fields": [],
       "min_sales": 0,
-      "asks": ["At least 50.1% black ownership, with black people in management", "A business that can pay the money back", "Jobs created"],
+      "asks": [
+        "At least 50.1% black ownership, with black people in management",
+        "A business that can pay the money back",
+        "Jobs created"
+      ],
       "website": "https://www.nefcorp.co.za/",
-      "sources": ["https://www.nefcorp.co.za/products-services/funding-criteria/", "https://www.nefcorp.co.za/wp-content/uploads/2026/06/Products-and-Services-brochure_May-2026.pdf"]
+      "sources": [
+        "https://www.nefcorp.co.za/products-services/funding-criteria/",
+        "https://www.nefcorp.co.za/wp-content/uploads/2026/06/Products-and-Services-brochure_May-2026.pdf"
+      ]
     },
     {
       "key": "idc",
@@ -24,11 +31,26 @@
       "about": "The state's industry funder. Its small business desk goes from R1 million to R20 million, in loans or in money that works like shares.",
       "min": 1000000,
       "max": 1000000000,
-      "fields": ["manufacturing", "farming", "consumer goods", "health", "technology", "energy", "tourism"],
+      "fields": [
+        "manufacturing",
+        "farming",
+        "consumer goods",
+        "health",
+        "technology",
+        "energy",
+        "tourism"
+      ],
       "min_sales": 0,
-      "asks": ["A business plan that adds production or jobs", "The owner puts in some of their own money", "Sometimes security over assets"],
+      "asks": [
+        "A business plan that adds production or jobs",
+        "The owner puts in some of their own money",
+        "Sometimes security over assets"
+      ],
       "website": "https://www.idc.co.za/",
-      "sources": ["https://www.idc.co.za/faq/", "https://www.idc.co.za/wp-content/uploads/2023/02/FNL-PDF-Small-Business-Finance-and-Regions-SBU-1.pdf"]
+      "sources": [
+        "https://www.idc.co.za/faq/",
+        "https://www.idc.co.za/wp-content/uploads/2023/02/FNL-PDF-Small-Business-Finance-and-Regions-SBU-1.pdf"
+      ]
     },
     {
       "key": "business_partners",
@@ -38,11 +60,25 @@
       "about": "Funds small and medium businesses with shares, a part of sales (royalties), loans or a mix. Usually three to five years.",
       "min": 500000,
       "max": 50000000,
-      "fields": ["manufacturing", "consumer goods", "health", "technology", "energy", "tourism", "services"],
+      "fields": [
+        "manufacturing",
+        "consumer goods",
+        "health",
+        "technology",
+        "energy",
+        "tourism",
+        "services"
+      ],
       "min_sales": 1,
-      "asks": ["A formal, registered business that can make a profit", "An owner with experience and a good credit record", "Not for direct farming, mining or lending"],
+      "asks": [
+        "A formal, registered business that can make a profit",
+        "An owner with experience and a good credit record",
+        "Not for direct farming, mining or lending"
+      ],
       "website": "https://www.businesspartners.co.za/",
-      "sources": ["https://www.businesspartners.co.za/services-business-finance/"]
+      "sources": [
+        "https://www.businesspartners.co.za/services-business-finance/"
+      ]
     },
     {
       "key": "vumela",
@@ -55,9 +91,17 @@
       "amounts_from": "deals it has made public; it doesn't publish a range",
       "fields": [],
       "min_sales": 1,
-      "asks": ["At least 51% black-owned, by South Africans", "Sales already; no start-ups", "A business plan and past financial statements"],
+      "asks": [
+        "At least 51% black-owned, by South Africans",
+        "Sales already; no start-ups",
+        "A business plan and past financial statements"
+      ],
       "website": "https://edgegrowth.com/",
-      "sources": ["https://fnb.co.za/commercial-banking/vumela.html", "https://edgegrowth.com/funding-criteria/", "https://www.bizcommunity.com/article/vumela-marks-17-years-of-funding-south-africa-missing-middle-smes-303308a"]
+      "sources": [
+        "https://fnb.co.za/commercial-banking/vumela.html",
+        "https://edgegrowth.com/funding-criteria/",
+        "https://www.bizcommunity.com/article/vumela-marks-17-years-of-funding-south-africa-missing-middle-smes-303308a"
+      ]
     },
     {
       "key": "secha",
@@ -67,11 +111,24 @@
       "about": "Buys 10% to 70% of growing, everyday businesses and works in them for a while. Not for technology companies.",
       "min": 3000000,
       "max": 30000000,
-      "fields": ["consumer goods", "farming", "health", "manufacturing", "energy", "services"],
+      "fields": [
+        "consumer goods",
+        "farming",
+        "health",
+        "manufacturing",
+        "energy",
+        "services"
+      ],
       "min_sales": 15000000,
-      "asks": ["Sales of R15 million a year or more, at a profit on what is sold", "Room for them in the running of the business"],
+      "asks": [
+        "Sales of R15 million a year or more, at a profit on what is sold",
+        "Room for them in the running of the business"
+      ],
       "website": "https://www.sechacapital.com/",
-      "sources": ["https://brendan-mullen-l6te.squarespace.com/investment-criteria", "https://allafrica.com/stories/202605050770.html"]
+      "sources": [
+        "https://brendan-mullen-l6te.squarespace.com/investment-criteria",
+        "https://allafrica.com/stories/202605050770.html"
+      ]
     },
     {
       "key": "kalon",
@@ -84,7 +141,10 @@
       "amounts_from": "our own floor; it doesn't publish its amounts",
       "fields": ["technology"],
       "min_sales": 1,
-      "asks": ["A technology product with sales", "A market that can grow beyond South Africa"],
+      "asks": [
+        "A technology product with sales",
+        "A market that can grow beyond South Africa"
+      ],
       "website": "https://kalonvp.com/",
       "sources": ["https://kalonvp.com"]
     },
@@ -99,7 +159,10 @@
       "amounts_from": "our own floor; it doesn't publish its amounts",
       "fields": ["technology"],
       "min_sales": 1,
-      "asks": ["A new kind of technology that works", "A plan to sell in other countries"],
+      "asks": [
+        "A new kind of technology that works",
+        "A plan to sell in other countries"
+      ],
       "website": "https://knifecap.com/",
       "sources": ["https://knifecap.com"]
     }
