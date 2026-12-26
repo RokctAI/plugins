@@ -9,9 +9,15 @@ afterEach(() => {
 
 function mockFetch(body: unknown): { url: string; init: RequestInit }[] {
   const calls: { url: string; init: RequestInit }[] = [];
-  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+  globalThis.fetch = (async (
+    url: string | URL | Request,
+    init?: RequestInit,
+  ) => {
     calls.push({ url: String(url), init: init ?? {} });
-    return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
   }) as typeof fetch;
   return calls;
 }
@@ -38,13 +44,23 @@ test("post_message posts JSON with channel and text", async () => {
   const calls = mockFetch({ ok: true, ts: "1.2" });
   await tool("slack_post_message").run({ channel_id: "C1", text: "Hi" }, ctx);
   assert.equal(calls[0].init.method, "POST");
-  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { channel: "C1", text: "Hi" });
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), {
+    channel: "C1",
+    text: "Hi",
+  });
 });
 
 test("reply_thread includes thread_ts", async () => {
   const calls = mockFetch({ ok: true, ts: "1.3" });
-  await tool("slack_reply_thread").run({ channel_id: "C1", thread_ts: "1.2", text: "Re" }, ctx);
-  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { channel: "C1", thread_ts: "1.2", text: "Re" });
+  await tool("slack_reply_thread").run(
+    { channel_id: "C1", thread_ts: "1.2", text: "Re" },
+    ctx,
+  );
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), {
+    channel: "C1",
+    thread_ts: "1.2",
+    text: "Re",
+  });
 });
 
 test("list_users requests users.list", async () => {
@@ -55,9 +71,15 @@ test("list_users requests users.list", async () => {
 
 test("throws on ok:false with the Slack error code", async () => {
   mockFetch({ ok: false, error: "channel_not_found" });
-  await assert.rejects(tool("slack_read_channel").run({ channel_id: "X" }, ctx), /channel_not_found/);
+  await assert.rejects(
+    tool("slack_read_channel").run({ channel_id: "X" }, ctx),
+    /channel_not_found/,
+  );
 });
 
 test("throws when not connected", async () => {
-  await assert.rejects(tool("slack_list_users").run({}, { connection: {} }), /not connected/);
+  await assert.rejects(
+    tool("slack_list_users").run({}, { connection: {} }),
+    /not connected/,
+  );
 });

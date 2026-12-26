@@ -7,11 +7,20 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-function mockFetch(body: unknown, status = 200): { url: string; init: RequestInit }[] {
+function mockFetch(
+  body: unknown,
+  status = 200,
+): { url: string; init: RequestInit }[] {
   const calls: { url: string; init: RequestInit }[] = [];
-  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+  globalThis.fetch = (async (
+    url: string | URL | Request,
+    init?: RequestInit,
+  ) => {
     calls.push({ url: String(url), init: init ?? {} });
-    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
   }) as typeof fetch;
   return calls;
 }
@@ -35,7 +44,10 @@ test("get_invoice requests the invoice by id", async () => {
 
 test("create_customer posts DisplayName and email", async () => {
   const calls = mockFetch({ Customer: { Id: "7" } });
-  await tool("qbo_create_customer").run({ display_name: "Acme", email: "a@acme.co" }, ctx);
+  await tool("qbo_create_customer").run(
+    { display_name: "Acme", email: "a@acme.co" },
+    ctx,
+  );
   assert.equal(calls[0].init.method, "POST");
   const body = JSON.parse(String(calls[0].init.body));
   assert.equal(body.DisplayName, "Acme");
@@ -45,7 +57,10 @@ test("create_customer posts DisplayName and email", async () => {
 test("create_invoice maps lines to SalesItemLineDetail", async () => {
   const calls = mockFetch({ Invoice: { Id: "1" } });
   await tool("qbo_create_invoice").run(
-    { customer_id: "7", lines: [{ description: "Consulting", amount: 500, item_id: "3" }] },
+    {
+      customer_id: "7",
+      lines: [{ description: "Consulting", amount: 500, item_id: "3" }],
+    },
     ctx,
   );
   const body = JSON.parse(String(calls[0].init.body));
@@ -55,10 +70,16 @@ test("create_invoice maps lines to SalesItemLineDetail", async () => {
 });
 
 test("throws when not connected", async () => {
-  await assert.rejects(tool("qbo_list_customers").run({}, { connection: {} }), /not connected/);
+  await assert.rejects(
+    tool("qbo_list_customers").run({}, { connection: {} }),
+    /not connected/,
+  );
 });
 
 test("surfaces QuickBooks errors", async () => {
   mockFetch({ Fault: {} }, 400);
-  await assert.rejects(tool("qbo_create_invoice").run({ customer_id: "7", lines: [] }, ctx), /QuickBooks 400/);
+  await assert.rejects(
+    tool("qbo_create_invoice").run({ customer_id: "7", lines: [] }, ctx),
+    /QuickBooks 400/,
+  );
 });
