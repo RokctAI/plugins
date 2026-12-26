@@ -231,6 +231,56 @@ class ForTheGuards(unittest.TestCase):
             self.assertEqual(self.ask("search", box, folder=folder)["messages"][0].get("labels"), labels, folder)
 
 
+class MovingMail(unittest.TestCase):
+    def move(self, to_folder, *rows, can_move=True):
+        """What move() answers, and what the mailbox was asked to do."""
+        done = []
+
+        class Box:
+            def list(self):
+                return "OK", list(rows)
+
+            def select(self, name, readonly=False):
+                return "OK", [b"1"]
+
+            def uid(self, what, ids, folder):
+                done.append((what, ids, folder))
+                return ("OK" if can_move or what == "COPY" else "NO"), [None]
+
+            def logout(self):
+                done.append("out")
+        with mock.patch.object(m, "_need", return_value=({"email": "tumi@acme.co"}, "pw")), \
+                mock.patch.object(m, "_imap", return_value=Box()):
+            out = m.move(["4", "5"], to_folder)
+        self.assertEqual(done.pop(), "out")
+        return out, done
+
+    def test_trash_is_refused_under_any_name(self):
+        marked = [b'(\\HasNoChildren) "/" INBOX', b'(\\HasNoChildren \\Trash) "/" "Prullenbak"', b'(\\Archive) "/" "Archive"']
+        inside = [b'(\\HasNoChildren \\Trash) "." "INBOX.Weg"', b'(\\HasNoChildren) "." "INBOX.Weg.Old"']
+        odd = [(b'(\\Trash) "/" {9}', b'My "Trash'), b")"]
+        for to, rows in (("Prullenbak", marked), ("prullenbak", marked), ("INBOX.Weg", inside), ("INBOX.Weg.Old", inside),
+                         ('My "Trash', odd), ("Say \"bye\"", [b'(\\TRASH) NIL "Say \\"bye\\""'])):
+            out, done = self.move(to, *rows)
+            self.assertEqual((out["status"], done), ("error", []), to)
+            self.assertIn("Archive", out["message"])
+
+    def test_a_mailbox_that_marks_nothing_goes_by_the_usual_names(self):
+        for to, between in (("Trash", b'"/"'), ("INBOX.Deleted Items", b'"."'), ("Bin", b"NIL")):
+            out, done = self.move(to, b"(\\HasNoChildren) " + between + b' "' + to.encode() + b'"')
+            self.assertEqual((out["status"], done), ("error", []), to)
+
+    def test_every_other_folder_still_gets_its_mail(self):
+        rows = [b'(\\Trash) "/" "Deleted Items"', b'(\\HasNoChildren) "/" "Bin"', b'(\\HasNoChildren) "/" "Trash talk"',
+                b'(\\HasNoChildren) "/" "Deleted Items 2025"', b'(\\Junk) "/" "Junk"', b'(\\Archive) "/" "Archive"']
+        for to in ("Archive", "Bin", "Trash talk", "Deleted Items 2025"):
+            out, done = self.move(to, *rows)
+            self.assertEqual(out, {"status": "moved", "count": 2, "to": to})
+            self.assertEqual(done, [("MOVE", b"4,5", '"%s"' % to)])
+        self.assertEqual(self.move("Archive", *rows, can_move=False)[0]["status"], "copied")
+        self.assertIn("30 days", self.move("Junk", *rows)[0]["note"])
+
+
 class ReadingCosts(unittest.TestCase):
     def read(self, raw, **kw):
         with mock.patch.object(m, "_need", return_value=({"email": "tumi@acme.co"}, "pw")), \

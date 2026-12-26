@@ -284,6 +284,40 @@ def _is_spam(conn, folder):
     return any(b"\\junk" in (r[0] if isinstance(r, tuple) else r or b"").lower() for r in rows)
 
 
+TRASH_NAMES = {"trash", "bin", "deleted", "deleted items", "deleted messages", "recycle bin"}
+
+
+def _all_folders(conn):
+    """Every folder of the mailbox: [(name, its marks in lower case, what stands between a folder and one inside it)]."""
+    out = []
+    for row in conn.list()[1] or []:
+        line, name = row if isinstance(row, tuple) else (row, None)  # a name with odd characters comes on its own
+        text = line.decode("utf-8", "replace") if isinstance(line, bytes) else str(line or "")
+        m = re.match(r'\((?P<flags>[^)]*)\) (?P<between>NIL|"(?:\\.|[^"\\])*") (?P<name>.+)$', text, re.S)
+        if not m:
+            continue
+        between = "" if m.group("between") == "NIL" else re.sub(r"\\(.)", r"\1", m.group("between")[1:-1])
+        if name is None:
+            name = m.group("name").strip()
+            if name[:1] == '"':
+                name = re.sub(r"\\(.)", r"\1", name[1:-1])
+        else:
+            name = name.decode("utf-8", "replace") if isinstance(name, bytes) else str(name)
+        out.append((name, m.group("flags").lower().split(), between))
+    return out
+
+
+def _in_marked(every, folder, mark, names=()):
+    """Whether folder is the one the mailbox marks so (\\trash, \\junk), or lies inside it. A mailbox that marks no folder
+    at all is read by the usual names."""
+    marked = [(name, between) for name, flags, between in every if mark in flags]
+    if not marked:
+        marked = [(name, between) for name, _, between in every
+                  if (name.split(between)[-1] if between else name).strip().lower() in names]
+    asked = str(folder).strip().lower()
+    return any(asked == name.lower() or between and asked.startswith(name.lower() + between) for name, between in marked)
+
+
 def _for_the_guards(conn, folder, *mails):
     """What the engine's guards need to know (sticks-server patch 0010), one dict per email: what the server that
     received it wrote down about who sent it, and that it lies in Spam. That note is not proof, since a server that checks
@@ -845,7 +879,7 @@ def undo_unsubscribe(sender):
 @_friendly
 def move(uids, to_folder, folder="INBOX"):
     """Moves emails (a list of uids, at most 200) to another folder, e.g. Archive. A write: asks first.
-    Nothing is ever deleted."""
+    Nothing is ever deleted, so Trash is refused under any name: most mailboxes empty it by themselves."""
     cfg, password = _need()
     if isinstance(uids, str):
         uids = [x for x in re.split(r"[,\s]+", uids) if x]
@@ -854,6 +888,12 @@ def move(uids, to_folder, folder="INBOX"):
         raise EmailError("Say which emails and which folder.")
     conn = _imap(cfg, password)
     try:
+        every = _all_folders(conn)
+        if _in_marked(every, to_folder, "\\trash", TRASH_NAMES):
+            raise EmailError("%s is this mailbox's Trash. Most mailboxes delete what lies there after a while, and a Stick deletes no email, so "
+                             "nothing was moved. Offer Archive instead; the person can delete these emails in their own mail app." % to_folder)
+        spam = {"note": "This is the mailbox's Spam folder: most mailboxes delete what lies there after about 30 days."} \
+            if _in_marked(every, to_folder, "\\junk") else {}
         conn.select(_imap_quote(folder or "INBOX"))
         ids = ",".join(uids).encode()
         try:
@@ -866,7 +906,7 @@ def move(uids, to_folder, folder="INBOX"):
                 raise EmailError("That folder was not found.")
             return {"status": "copied", "count": len(uids), "to": to_folder,
                     "message": "This mailbox cannot move mail, so copies were made and the originals kept."}
-        return {"status": "moved", "count": len(uids), "to": to_folder}
+        return {"status": "moved", "count": len(uids), "to": to_folder, **spam}
     finally:
         conn.logout()
 
