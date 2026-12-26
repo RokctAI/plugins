@@ -933,13 +933,27 @@ def _give_briefing(slug, item, project, owner, now):
     return dict(b, task=doc.name, told="")
 
 
-def _look_at_briefing(row, item, now):
-    """What happened to a briefing the owner has: "changed" when the listing moved it, "reminder" when it is time to
-    say so, else "". A task that they ticked or deleted is left alone."""
-    task = next(iter(fx.get_all("Task", filters={"name": row["task"]}, fields=["name", "status", "remind_at"], limit=1)), None)
+def _still_here(person):
+    """Whether person, whose briefing it is, can go: they have an account in this business, and it isn't switched off."""
+    from pulsar import connector_access
+    return bool(person) and connector_access.works_here(person)
+
+
+def _look_at_briefing(row, item, now, owner):
+    """What happened to a briefing somebody has: "changed" when the listing moved it, "reminder" when it is time to
+    say so, "given" when the person who had it has left and it is the owner's now, else "". A task that they ticked or
+    deleted is left alone."""
+    task = next(iter(fx.get_all("Task", filters={"name": row["task"]}, fields=["name", "owner", "status", "remind_at"], limit=1)), None)
     if task is None or task.get("status") in OVER:
         return ""
     b = briefing_of(item) if item else None
+    if task.get("owner") != owner and not _still_here(task.get("owner")) and _ahead(row.get("when"), now):
+        doc = fx.get_doc("Task", row["task"])
+        _put(doc, {"owner": owner, "client_id": BRIEFING_ID + uuid.uuid4().hex})
+        doc.save(ignore_permissions=True)
+        row.pop("who", None)
+        row["told"] = ""
+        return "given"
     if b and b["when"] and _ahead(b["when"], now) and any(b[k] != row.get(k) for k in ("when", "where", "link", "must")):
         doc = fx.get_doc("Task", row["task"])
         _put(doc, briefing_task(b, now, str(item.get("closing_date") or "")))
@@ -975,7 +989,7 @@ def tender_briefings(now=None):
     for slug in accepted:
         try:
             if slug in kept:
-                state = _look_at_briefing(kept[slug], items.get(slug), at)
+                state = _look_at_briefing(kept[slug], items.get(slug), at, owner)
             else:
                 given = _give_briefing(slug, items[slug], projects.get(slug), owner, at) if slug in items else None
                 state = "given" if given else ""

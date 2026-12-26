@@ -582,7 +582,7 @@ class BriefingTest(unittest.TestCase):
             (FX.db, "get_value", lambda doctype, name, field: rows[doctype][name].get(field)),
             (FX, "get_doc", get_doc), (FX, "get_all", get_all), (FX, "_reg", lambda: types.SimpleNamespace(store=None)),
             (FX, "now_datetime", lambda: m._dt.datetime(2026, 12, 25, 9)),
-            (_pulsar.connector_access, "works_here", lambda email: email != "left@example.test"),
+            (_pulsar.connector_access, "works_here", lambda email: email not in ("left@example.test", "Deleted account")),
             (_pulsar.connector_access, "kept_under", lambda email: "Administrator" if email == "admin@example.test" else email)]
         for on, name, fake in fakes:
             self.addCleanup(setattr, on, name, getattr(on, name, None))
@@ -810,6 +810,37 @@ class BriefingTest(unittest.TestCase):
         self.assertEqual(m.tender_briefing_send("road", self.OWNER)["status"], "error")  # been and over
         self.as_engine()
         self.assertEqual(m.tender_briefings_heard()["heard"][0]["by"], "other@example.test")
+
+    def test_a_briefing_of_somebody_who_left_is_the_owners_again(self):
+        m.tender_answer("road", "accept")
+        self.look()
+        self.as_person()
+        m.tender_briefing_send("road", "other@example.test")
+        self.as_engine()
+        self.assertEqual(self.look(), [])  # they work here: it stays theirs
+        (task,) = self.mine()
+        theirs = task["client_id"]
+        for left in ("left@example.test", "Deleted account"):  # switched off or taken off the business; the account is gone
+            with self.subTest(left=left):
+                task = self.mine()[0]
+                task["owner"] = left
+                self.assertEqual(self.look(), [("road", "given")])
+                (task,) = self.mine()
+                self.assertEqual((task["owner"], task["status"]), (self.OWNER, "Open"))
+                self.assertNotEqual(task["client_id"], theirs)
+                self.assertEqual(self.look(), [])  # said once
+        self.assertEqual(self.look("2027-01-13T09:30"), [("road", "reminder")])
+        self.as_person()
+        self.assertEqual([b["slug"] for b in m.tender_my_briefings()["briefings"]], ["road"])
+
+    def test_a_briefing_that_is_over_or_ticked_is_not_given_again(self):
+        m.tender_answer("road", "accept")
+        self.look()
+        self.mine()[0]["owner"] = "left@example.test"
+        self.assertEqual(self.look("2027-01-14T10:30"), [])
+        self.mine()[0]["status"] = "Completed"
+        self.assertEqual(self.look(), [])
+        self.assertEqual(self.mine()[0]["owner"], "left@example.test")
 
     def test_only_whoever_has_the_briefing_sends_its_words_and_only_the_engine_reads_them(self):
         files = self.files()
