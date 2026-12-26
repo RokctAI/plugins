@@ -278,6 +278,34 @@ class Tenders(unittest.TestCase):
         finally:
             m._feed = old
 
+    def test_a_letter_about_a_tender_is_no_find(self):
+        """Titles and first lines from the list itself (agent queue items 824 and 921)."""
+        about = "Supply of smart meters"
+        letters = [("MWP2473DX regret letter", about), ("RegretE1699NTCSAMPR", about), ("E1652GXGPLET-cancellation", about),
+                   ("MWP2525DX Cancel", about), ("E3686CXMWPEALCANCELATION", about), ("10-2026 Award", about), ("E3100DXMWP-Award", about),
+                   ("E3018DXGOU- Letter to Extend Validity Period of Te", about), ("E2537GXMPARN - Bidders list", about),
+                   ("E2778DXGOUBidderslist", about), ("NAMES OF BIDDERS E2147GCMWP", about), ("11-2026 Bids Received Register", about),
+                   ("E3749GXMPTUT Names", about), ("04 05 06-2026", "Notice of Awards: RFP04-2026 Re-gravelling of roads"),
+                   ("E3741GXMPDUVP", "PUBLICATION OF NAMES: mobile crane services"), ("E1336GXMPMAT-RRL", "Regret Letter - boiler valves"),
+                   ("MWP1237GX-R-C", "Cancellation of tender MWP 1237GX-R"), ("E2126TSSERI ext", "Tender validity extension for bushings")]
+        open_ones = [("Re-Advert CD24/2026", about), ("RFT111/11/2025/26 ERRATUM", about), ("LDPWRI-ICT/20692 ADDENDEM", about),
+                     ("EPMLM/8/3/549 Closing Extension", about), ("RFQ 7 Printing of award certificates", "Printing of award certificates"),
+                     ("RFQ25 Supply of tools (pdf)", "RFQ25 Supply of tools (pdf)"), ("E1234GX", "Collection of names badges and tags")]
+        feed = [{"slug": "%s%d" % (sort, n), "title": "Tender Opportunity: " + title, "about": words, "tender_number": "N%s%d" % (sort, n),
+                 "category": "Construction", "closing_date": "2026-12-20", "status": "ACTIVE"}
+                for sort, rows in (("letter", letters), ("open", open_ones)) for n, (title, words) in enumerate(rows)]
+        old, m._feed = m._feed, lambda kind: feed
+        try:
+            m.tender_prefs_set(categories="Construction")
+            got = m.tender_matches()
+            self.assertEqual(sorted(i["slug"] for i in got["matches"]), ["open%d" % n for n in range(len(open_ones))])
+            self.assertEqual(got["more"], 0)
+            # a grant with such a word in its name is still a grant
+            m.tender_prefs_set(kind="grant", categories="Construction")
+            self.assertEqual(len(m.tender_matches("grant")["matches"]) + m.tender_matches("grant")["more"], len(feed))
+        finally:
+            m._feed = old
+
     def test_accept_once_then_submitted(self):
         out = m.tender_answer("a", "accept")
         self.assertEqual(out["status"], "accepted")
