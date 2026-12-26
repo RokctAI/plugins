@@ -45,6 +45,22 @@ def accounts(connection: dict, get) -> list:
     return [me["id"]]
 
 
+def day(connection: dict, start: str, end: str, get) -> list:
+    """What stands in the person's own calendar between two moments, for the "Today" card of the Sticks app's home
+    (agent queue item 1049): [{"at", "until", "title"}], the times as Google gives them, with their offset. It only reads,
+    and no model is asked. An all-day entry has no time and stays out, and so does what the person declined."""
+    query = urllib.parse.urlencode({"timeMin": start, "timeMax": end, "singleEvents": "true", "orderBy": "startTime",
+                                    "maxResults": 50, "fields": "items(status,summary,start,end,attendees(self,responseStatus))"})
+    found = get("https://www.googleapis.com/calendar/v3/calendars/primary/events?" + query, connection["access_token"])
+    out = []
+    for e in found.get("items") or ():
+        at, until = (e.get("start") or {}).get("dateTime"), (e.get("end") or {}).get("dateTime")
+        declined = any(a.get("self") and a.get("responseStatus") == "declined" for a in e.get("attendees") or ())
+        if at and until and not declined and e.get("status") != "cancelled":
+            out.append({"at": at, "until": until, "title": str(e.get("summary") or "")})
+    return out
+
+
 def refresh(connection: dict, post=None) -> dict:
     """Return a connection record with a fresh access token. `post` is injectable for tests."""
     post = post or _post_form

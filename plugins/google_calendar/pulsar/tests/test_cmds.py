@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest import mock
 
-from cmds import OAUTH, accounts, connect, refresh, status
+from cmds import OAUTH, accounts, connect, day, refresh, status
 
 
 class ConnectTest(unittest.TestCase):
@@ -32,6 +32,33 @@ class RefreshTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(ValueError):
                 refresh({"refresh_token": "r"}, post=mock.Mock())
+
+
+class DayTest(unittest.TestCase):
+    def test_reads_what_has_a_time_and_was_not_declined(self):
+        def at(start, end, **more):
+            return dict({"summary": "Haircut", "start": {"dateTime": start}, "end": {"dateTime": end}}, **more)
+        asked = []
+
+        def get(url, token):
+            asked.append((url, token))
+            return {"items": [
+                at("2026-12-28T10:00:00+02:00", "2026-12-28T10:30:00+02:00"),
+                {"summary": "Public holiday", "start": {"date": "2026-12-28"}, "end": {"date": "2026-12-29"}},
+                at("2026-12-28T11:00:00Z", "2026-12-28T12:00:00Z", status="cancelled"),
+                at("2026-12-28T12:00:00Z", "2026-12-28T13:00:00Z", attendees=[{"self": True, "responseStatus": "declined"}]),
+                at("2026-12-28T13:00:00Z", "2026-12-28T14:00:00Z", summary=None, attendees=[{"responseStatus": "declined"}]),
+            ]}
+        found = day({"access_token": "a"}, "2026-12-28T00:00:00+00:00", "2026-12-29T00:00:00+00:00", get)
+        self.assertEqual(found, [{"at": "2026-12-28T10:00:00+02:00", "until": "2026-12-28T10:30:00+02:00", "title": "Haircut"},
+                                 {"at": "2026-12-28T13:00:00Z", "until": "2026-12-28T14:00:00Z", "title": ""}])
+        url, token = asked[0]
+        self.assertEqual(token, "a")
+        self.assertIn("timeMin=2026-12-28T00%3A00%3A00%2B00%3A00", url)
+        self.assertIn("singleEvents=true", url)
+
+    def test_an_empty_day(self):
+        self.assertEqual(day({"access_token": "a"}, "x", "y", lambda url, token: {}), [])
 
 
 class EndTest(unittest.TestCase):
