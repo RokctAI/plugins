@@ -849,6 +849,24 @@ class ComplianceUploadTest(unittest.TestCase):
         self.assertEqual(m.tender_compliance_upload("tax_clearance", "x.pdf", self.b64)["status"], "error")
         self.assertEqual(self.saved, [])
 
+    def test_a_new_affidavit_is_not_held_to_the_old_ones_day(self):
+        read, m._read_text = m._read_text, lambda name, data: ""
+        try:
+            m.tender_compliance_upload("bbbee", "affidavit.pdf", self.b64)
+            m.tender_compliance_set({"bbbee": {"held": True, "file": "affidavit.pdf", "sworn": "2025-11-10"}})
+            m.tender_compliance_set({"bbbee": {"held": True, "file": "affidavit.pdf", "sworn": "2025-11-10", "note": "1"}})
+            old = m.tender_compliance_get()["documents"]["bbbee"]
+            self.assertEqual((old["sworn"], old["expires"], old["date_check"]), ("2025-11-10", "2026-11-09", "match"))
+            m._read_text = lambda name, data: "AFFIDAVIT Commissioner of Oaths sworn on 12 November 2026"
+            up = m.tender_compliance_upload("bbbee", "affidavit.pdf", self.b64)  # next year's, under the same name
+            self.assertEqual((up["file_expires"], up["ask_sworn_date"]), ("2027-11-11", False))
+            # The app sends the old day along, because the file's name didn't change.
+            m.tender_compliance_set({"bbbee": {"held": True, "file": "affidavit.pdf", "sworn": "2025-11-10", "expires": "2026-11-09"}})
+        finally:
+            m._read_text = read
+        new = m.tender_compliance_get()["documents"]["bbbee"]
+        self.assertEqual((new["sworn"], new["expires"], new["date_check"]), (None, "2027-11-11", "match"))
+
 
 class ExpiryReadTest(unittest.TestCase):
     def test_expiry_word_wins_over_other_dates(self):
@@ -859,15 +877,47 @@ class ExpiryReadTest(unittest.TestCase):
 
     def test_sworn_date_sets_expiry(self):
         d = m._clean_compliance({"bbbee": {"held": True, "sworn": "2026-03-14"}})["bbbee"]
-        self.assertEqual((d["sworn"], d["expires"]), ("2026-03-14", "2027-03-14"))
+        self.assertEqual((d["sworn"], d["expires"]), ("2026-03-14", "2027-03-13"))
 
     def test_bbbee_affidavit_valid_a_year_from_swearing(self):
         t = ("SWORN AFFIDAVIT - B-BBEE EXEMPTED MICRO ENTERPRISE. Financial year end 28 February 2026. "
              "Commissioner of Oaths. Signed and sworn on 14 March 2026 at Johannesburg.")
-        self.assertEqual(m.expiry_in_text(t), "2027-03-14")
+        self.assertEqual(m.expiry_in_text(t), "2027-03-13")
         # Police-station stamps space the date out ("2026 -03- 14") and the layout differs by station.
         stamp = "AFFIDAVIT ... SOUTH AFRICAN POLICE SERVICE CSC 2026 -03- 14 COMMUNITY SERVICE CENTRE"
-        self.assertEqual(m.expiry_in_text(stamp), "2027-03-14")
+        self.assertEqual(m.expiry_in_text(stamp), "2027-03-13")
+
+    def test_affidavit_is_good_until_the_day_before_a_year_on(self):
+        # The first pair is the B-BBEE Commission's own example (Practice Guide 01 of 2022). Then the days around 29 February.
+        for sworn, last in (("2022-08-12", "2023-08-11"), ("2024-02-29", "2025-02-28"), ("2023-02-28", "2024-02-27"),
+                            ("2023-03-01", "2024-02-29"), ("2025-03-01", "2026-02-28"), ("2026-01-01", "2026-12-31")):
+            told = m._clean_compliance({"bbbee": {"held": True, "sworn": sworn}})["bbbee"]
+            self.assertEqual(told["expires"], last)
+            self.assertEqual(m.expiry_in_text("SWORN AFFIDAVIT. Commissioner of Oaths: sworn on %s" % sworn), last)
+
+    def test_affidavit_on_its_last_day_and_the_day_after(self):
+        tender = {"slug": "a", "category": "Cleaning", "closing_date": None}
+        docs = {k: {"held": True, "file": "x.pdf", "file_id": "F1"} for k in ("tax_clearance", "csd")}
+        docs = m._clean_compliance(dict(docs, bbbee={"held": True, "sworn": "2022-08-12", "file": "b.pdf", "file_id": "F2"}))
+        for today, closes, good in (("2023-08-11", None, True), ("2023-08-12", None, False),
+                                    ("2023-08-01", "2023-08-11", True), ("2023-08-01", "2023-08-12", False)):
+            gaps = m.compliance_gaps(dict(tender, closing_date=closes), docs, today)
+            tasks = m.document_tasks(tender, docs, today, closes)
+            self.assertEqual((not gaps, not tasks), (good, good), (today, closes, gaps, tasks))
+
+    def test_a_paper_that_states_its_own_last_day_keeps_it(self):
+        t = "B-BBEE VERIFICATION CERTIFICATE Issue date: 7 October 2021 Expiry date: 6 October 2022"
+        self.assertEqual(m.expiry_in_text(t), "2022-10-06")
+
+    def test_a_day_that_does_not_exist_is_not_read(self):
+        self.assertIsNone(m.expiry_in_text("AFFIDAVIT sworn on 31 February 2026"))
+        self.assertIsNone(m._clean_compliance({"bbbee": {"held": True, "sworn": "2026-02-31"}})["bbbee"]["sworn"])
+
+    def test_what_was_kept_with_the_old_day_reads_right_and_still_matches(self):
+        kept = {"held": True, "file": "b.pdf", "file_id": "F2", "sworn": "2026-03-14",
+                "expires": "2027-03-14", "file_expires": "2027-03-14"}
+        d = m._clean_compliance({"bbbee": kept})["bbbee"]
+        self.assertEqual((d["expires"], d["file_expires"], d["date_check"]), ("2027-03-13", "2027-03-13", "match"))
 
     def test_typed_date_is_checked_against_the_file(self):
         self.assertEqual(m._date_check({"file": "a.pdf", "expires": "2027-03-31", "file_expires": "2027-03-31"}), "match")

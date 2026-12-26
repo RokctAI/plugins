@@ -292,14 +292,20 @@ def _clean_compliance(raw):
                     "file_expires": _iso(v.get("file_expires")),
                     "sworn": _iso(v.get("sworn"))}
         if out[key]["sworn"]:  # Ray 2026-12-13: an affidavit we could not read; the owner told us the sworn date
-            out[key]["expires"] = _plus_year(out[key]["sworn"])
+            out[key]["expires"] = _sworn_until(out[key]["sworn"])
+            if out[key]["file_expires"]:  # it was worked out from the same day, never read in the file
+                out[key]["file_expires"] = out[key]["expires"]
         out[key]["date_check"] = _date_check(out[key])
     return out
 
 
 def _iso(v):
+    """A real day as YYYY-MM-DD, or None (31 February is no day)."""
     v = str(v or "")[:10]
-    return v if re.match(r"^\d{4}-\d{2}-\d{2}$", v) else None
+    try:
+        return _dt.date.fromisoformat(v).isoformat() if re.match(r"^\d{4}-\d{2}-\d{2}$", v) else None
+    except ValueError:
+        return None
 
 
 def _date_check(d):
@@ -327,7 +333,7 @@ def _dates(text):
                 d, mon, y = int(m.group(4)), m.group(5), int(m.group(6))
                 mo = int(mon) if mon.isdigit() else _MONTHS.get(mon[:3].lower(), 0)
             if 1 <= mo <= 12 and 1 <= d <= 31 and 2000 <= y <= 2100:
-                out.append((m.start(), "%04d-%02d-%02d" % (y, mo, d)))
+                out.append((m.start(), _dt.date(y, mo, d).isoformat()))
         except ValueError:
             continue
     return out
@@ -343,12 +349,12 @@ def expiry_in_text(text):
         if after:
             return after[0]
     if _AFFIDAVIT.search(text):
-        return _plus_year(_sworn_date(text, found))
+        return _sworn_until(_sworn_date(text, found))
     return max(d for _pos, d in found)
 
 
 # Ray 2026-12-13: a B-BBEE sworn affidavit states no expiry. It is valid 12 months from the day it was
-# sworn before a commissioner of oaths, so read that date and add a year.
+# sworn before a commissioner of oaths, so read that date and count from there (_sworn_until).
 _AFFIDAVIT = re.compile(r"affidavit|commissioner\s*of\s*oaths|sworn", re.I)
 _SWORN_WORDS = re.compile(r"commissioner|sworn|signed|thus\s*done|date", re.I)
 
@@ -363,11 +369,16 @@ def _sworn_date(text, found):
     return best or max(d for _pos, d in found)
 
 
-def _plus_year(day):
-    y, m, d = int(day[:4]), day[5:7], day[8:10]
-    if m == "02" and d == "29":
-        d = "28"
-    return "%04d-%s-%s" % (y + 1, m, d)
+def _sworn_until(day):
+    """The last day an affidavit sworn on this day is good: a year on, less a day. The B-BBEE Commission's Practice
+    Guide 01 of 2022: sworn on 12 August 2022, it expires on 11 August 2023. Only for affidavits; any other paper
+    states its own last day."""
+    sworn = _dt.date.fromisoformat(day)
+    try:
+        year_on = sworn.replace(year=sworn.year + 1)
+    except ValueError:  # 29 February
+        year_on = _dt.date(sworn.year + 1, 3, 1)
+    return (year_on - _dt.timedelta(days=1)).isoformat()
 
 
 def _read_text(name, data):
@@ -652,6 +663,9 @@ def _save_compliance(documents):
         same = d["file"] and d["file"] == prev.get("file")
         d["file_id"] = prev.get("file_id", "") if same else ""
         d["file_expires"] = prev.get("file_expires") if same else None
+        if d["sworn"] and d["file_expires"] and not prev.get("sworn"):
+            # The app sends the old affidavit's day along with a newer file of the same name, whose date was read.
+            d["sworn"], d["expires"] = None, d["file_expires"]
         if d["sworn"] and same:  # the owner's sworn date stands in for the date we could not read
             d["file_expires"] = d["expires"]
         if not d["file_id"]:
@@ -1254,7 +1268,7 @@ def tender_compliance_upload(key, name, content, space=None):
         picked = _enter_space(stack, space, write=True)
         row = pa.save_file(http_api.session_registry(), name, data, is_private=1, user=user)
         docs = _compliance()
-        docs[key] = dict(docs.get(key) or {}, held=True, file=name, file_id=row["name"],
+        docs[key] = dict(docs.get(key) or {}, held=True, file=name, file_id=row["name"], sworn=None,
                          file_expires=expiry_in_text(_read_text(name, data)))
         fx.db.set_default("sticks_tender_compliance", json.dumps(_clean_compliance(docs)))
         doc = _compliance()[key]
