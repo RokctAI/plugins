@@ -4,13 +4,23 @@ type Ctx = { connection: Record<string, unknown> };
 
 async function send(body: Record<string, unknown>, ctx: Ctx): Promise<unknown> {
   const token = process.env.WHATSAPP_ACCESS_TOKEN ?? "";
-  const phoneId = String(ctx.connection.phone_number_id ?? process.env.WHATSAPP_PHONE_NUMBER_ID ?? "");
+  const phoneId = String(
+    ctx.connection.phone_number_id ??
+      process.env.WHATSAPP_PHONE_NUMBER_ID ??
+      "",
+  );
   if (!token || !phoneId) throw new Error("WhatsApp is not configured");
-  const res = await fetch(`https://graph.facebook.com/v20.0/${phoneId}/messages`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ messaging_product: "whatsapp", ...body }),
-  });
+  const res = await fetch(
+    `https://graph.facebook.com/v20.0/${phoneId}/messages`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ messaging_product: "whatsapp", ...body }),
+    },
+  );
   if (!res.ok) throw new Error(`WhatsApp ${res.status}: ${await res.text()}`);
   return { sent: true, ...((await res.json()) as object) };
 }
@@ -23,7 +33,10 @@ export const tools = [
     input_schema: {
       type: "object",
       properties: {
-        to: { type: "string", description: "Recipient number in international format, digits only." },
+        to: {
+          type: "string",
+          description: "Recipient number in international format, digits only.",
+        },
         text: { type: "string" },
       },
       required: ["to", "text"],
@@ -39,9 +52,15 @@ export const tools = [
     input_schema: {
       type: "object",
       properties: {
-        to: { type: "string", description: "Recipient number in international format, digits only." },
+        to: {
+          type: "string",
+          description: "Recipient number in international format, digits only.",
+        },
         template: { type: "string", description: "Approved template name." },
-        language: { type: "string", description: "Template language code, e.g. en_US." },
+        language: {
+          type: "string",
+          description: "Template language code, e.g. en_US.",
+        },
         variables: {
           type: "array",
           items: { type: "string" },
@@ -52,7 +71,12 @@ export const tools = [
     },
     write: true,
     run: async (
-      input: { to: string; template: string; language: string; variables?: string[] },
+      input: {
+        to: string;
+        template: string;
+        language: string;
+        variables?: string[];
+      },
       ctx: Ctx,
     ) =>
       send(
@@ -63,7 +87,17 @@ export const tools = [
             name: input.template,
             language: { code: input.language },
             ...(input.variables?.length
-              ? { components: [{ type: "body", parameters: input.variables.map((text) => ({ type: "text", text })) }] }
+              ? {
+                  components: [
+                    {
+                      type: "body",
+                      parameters: input.variables.map((text) => ({
+                        type: "text",
+                        text,
+                      })),
+                    },
+                  ],
+                }
               : {}),
           },
         },
@@ -78,21 +112,45 @@ export const tools = [
     input_schema: {
       type: "object",
       properties: {
-        to: { type: "string", description: "Recipient number in international format, digits only." },
+        to: {
+          type: "string",
+          description: "Recipient number in international format, digits only.",
+        },
         link: { type: "string", description: "https address of the file" },
-        filename: { type: "string", description: "Name shown for a document, like Report.pdf" },
+        filename: {
+          type: "string",
+          description: "Name shown for a document, like Report.pdf",
+        },
         caption: { type: "string" },
       },
       required: ["to", "link"],
     },
     write: true,
-    run: async (input: { to: string; link: string; filename?: string; caption?: string }, ctx: Ctx) => {
-      if (!/^https:\/\//.test(input.link)) throw new Error("link must be an https address");
-      const name = input.filename || decodeURIComponent(new URL(input.link).pathname.split("/").pop() || "file");
+    run: async (
+      input: { to: string; link: string; filename?: string; caption?: string },
+      ctx: Ctx,
+    ) => {
+      if (!/^https:\/\//.test(input.link))
+        throw new Error("link must be an https address");
+      const name =
+        input.filename ||
+        decodeURIComponent(
+          new URL(input.link).pathname.split("/").pop() || "file",
+        );
       const image = /\.(png|jpe?g|webp)$/i.test(name);
-      const media: Record<string, unknown> = { link: input.link, ...(input.caption ? { caption: input.caption } : {}) };
+      const media: Record<string, unknown> = {
+        link: input.link,
+        ...(input.caption ? { caption: input.caption } : {}),
+      };
       if (!image) media.filename = name;
-      return send({ to: input.to, type: image ? "image" : "document", [image ? "image" : "document"]: media }, ctx);
+      return send(
+        {
+          to: input.to,
+          type: image ? "image" : "document",
+          [image ? "image" : "document"]: media,
+        },
+        ctx,
+      );
     },
   },
 ];
