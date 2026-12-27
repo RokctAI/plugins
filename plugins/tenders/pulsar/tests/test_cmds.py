@@ -368,6 +368,19 @@ class Tenders(unittest.TestCase):
         self.assertEqual({i["open_to"] for i in got}, {"unclear"})
         self.assertEqual(len(got), len(self.GRANTS))
 
+    def test_a_business_abroad_is_offered_no_south_african_tender(self):
+        m.tender_prefs_set(categories="Construction")
+        self.assertTrue(m.tender_matches()["matches"])
+        old = m._our_country
+        try:
+            m._our_country = lambda: "KE"
+            self.assertEqual(m.tender_matches(), {"kind": "tender", "matches": [], "message": m.ONLY_HERE})
+            self.assertEqual(m.tender_prefs_set(categories="Construction"), {"status": "error", "message": m.ONLY_HERE})
+            self.assertEqual(m.tender_prefs_set()["status"], "saved")  # taking the picks off stays possible
+            self.assertEqual(m.tender_prefs_set(kind="grant", categories="Construction")["status"], "saved")
+        finally:
+            m._our_country = old
+
     def test_accept_once_then_submitted(self):
         out = m.tender_answer("a", "accept")
         self.assertEqual(out["status"], "accepted")

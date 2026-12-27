@@ -438,6 +438,15 @@ def _our_country():
         return ""
 
 
+ONLY_HERE = "We only know public tenders in South Africa for now. Grants are for other countries too."
+
+
+def _tenders_for_us():
+    """Whether the tender list is any use to this business: all of it is South African public work. One whose records
+    don't name its country is served as before."""
+    return _our_country() in ("", "ZA")
+
+
 def for_us(items, country):
     """The grants a business in this country may apply for (Ray 2026-12-26: he was offered grants for Indian and
     Portuguese startups). One for another place is left out. One whose listing doesn't say comes after the ones that do,
@@ -601,6 +610,8 @@ def tender_prefs_set(kind="tender", categories=None, provinces=None, keywords=No
              "keywords": _clean_list(keywords)}
     with contextlib.ExitStack() as stack:
         key = _enter_space(stack, space, write=True)
+        if kind == "tender" and any(prefs.values()) and not _tenders_for_us():
+            raise TenderError(ONLY_HERE)
         fx.db.set_default("sticks_%s_prefs" % kind, json.dumps(prefs))
     out = {"status": "saved", "kind": kind, "prefs": prefs}
     return dict(out, space=key) if key else out
@@ -668,6 +679,8 @@ def tender_matches(kind="tender"):
     prefs = _get_json("sticks_%s_prefs" % kind, None)
     if prefs is None:
         return {"kind": kind, "matches": [], "message": "Choose what to look for first."}
+    if kind == "tender" and not _tenders_for_us():
+        return {"kind": kind, "matches": [], "message": ONLY_HERE}
     answered = _get_json("sticks_%s_answers" % kind, {})
     profile, today = _compliance(), _today()
     numbers = set(_get_json("sticks_%s_declined_numbers" % kind, []))
