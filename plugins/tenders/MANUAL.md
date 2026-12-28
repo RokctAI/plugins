@@ -28,4 +28,10 @@ more than one business picks the space at the top of that screen first: each bus
    `pulsar/equity.py` say yes. The funders are in `pulsar/equity_funders.json`, each with the pages it was read from:
    read those pages again every six months and change `checked`. Nothing is ever sent to a funder from here.
 
+6. The bid pack. `tenders.files` names the buyer's published files of an accepted tender, read from today's list, so a file
+   added later is there; it keeps them, because a closed listing leaves the list. `tenders.business` gives what the business
+   has on record for the lines of a form that only repeat a fact (never a tax PIN, a price or a declaration), and
+   `tenders.paper` hands out one of the uploaded papers to who runs the business, or to a Stick that such a person asked.
+   The Sticks engine opens the files, holds the checklist against them and makes the pack.
+
 The Sticks side (the `tenders_*` tools and the portal Submit lock) is built into the Sticks engine.

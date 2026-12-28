@@ -99,9 +99,10 @@ class Tenders(unittest.TestCase):
         names = {p: k["methods"] for p, k in REGISTERED}
         self.assertEqual(set(names), {"api.sticks.tenders." + n for n in (
             "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted",
-            "plan", "open_project", "briefings", "my_briefings", "briefing_send", "briefing_words", "briefings_heard", "keep", "kept",
-            "equity_get", "equity_set", "equity_check", "equity_shown", "equity_answer", "unplanned")})
-        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "briefings", "briefing_send", "briefing_words",
+            "plan", "open_project", "briefings", "my_briefings", "briefing_send", "briefing_words", "briefings_heard",
+            "equity_get", "equity_set", "equity_check", "equity_shown", "equity_answer", "unplanned",
+            "files", "business", "paper", "keep", "kept")})
+        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "files", "briefings", "briefing_send", "briefing_words",
                   "briefings_heard", "keep", "equity_set", "equity_check", "equity_shown", "equity_answer"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
@@ -168,6 +169,38 @@ class Tenders(unittest.TestCase):
 
     def test_keywords(self):
         self.assertEqual([i["slug"] for i in m.matches(ITEMS, {"keywords": ["cleaning"]})], ["b"])
+
+    # Claude Duet, 2026-12-28: most titles are only a reference number, and what a tender is for stands in its
+    # description; on that day's list eight telecoms words found 1 tender in the titles. Shaped like real list rows.
+    WORDY = [
+        {"slug": "fibre", "title": "Tender Opportunity: GT/GDE/045/2026", "status": "ACTIVE", "province": "Gauteng",
+         "description": "Supply, Installation and Support of Enterprise Network Switching, Structured Cabling And Fibre"},
+        {"slug": "xray", "title": "Tender Opportunity: RT-281", "status": "ACTIVE", "province": "National",
+         "description": "Supply and delivery of radiographic materials and consumables to the state"},
+        {"slug": "course", "title": "Tender Opportunity: RFQ 12/2026", "status": "ACTIVE", "province": "Limpopo",
+         "description": "Executive Masterclasses for a period of 24 months", "about": "Training in a district office"},
+        {"slug": "radios", "title": "Tender Opportunity: B-55", "status": "ACTIVE", "province": "Limpopo",
+         "about": "Two-way radios for the traffic department"},
+    ]
+
+    def test_words_are_read_in_the_description_too(self):
+        self.assertEqual([i["slug"] for i in m.matches(self.WORDY, {"keywords": ["fibre"]})], ["fibre"])
+        self.assertEqual([i["slug"] for i in m.matches(self.WORDY, {"keywords": ["structured cabling"]})], ["fibre"])
+
+    def test_words_are_whole_words_with_a_plural(self):
+        got = lambda *w: [i["slug"] for i in m.matches(self.WORDY, {"keywords": list(w)})]
+        self.assertEqual(got("radio"), ["radios"])  # not "radiographic"
+        self.assertEqual(got("mast", "ict"), [])  # not "Masterclasses", not "district"
+        self.assertEqual(got("Masterclass"), ["course"])
+
+    def test_among_follows_the_same_word_rule(self):
+        m.tender_prefs_set(keywords=["radio"])
+        old, m._feed = m._feed, lambda kind: [dict(i, closing_date="2099-03-01") for i in self.WORDY]
+        try:
+            got = m.tender_matches(among=["radios", "xray"])
+        finally:
+            m._feed = old
+        self.assertEqual(([i["slug"] for i in got["fit"]], got["unfit"]), (["radios"], ["xray"]))
 
     def test_brief_has_deadline_and_compulsory_briefing(self):
         b = m.project_brief(ITEMS[0])
@@ -1228,6 +1261,108 @@ class GrantCategoryTest(unittest.TestCase):
 
     def test_real_categories_are_kept(self):
         self.assertEqual(m._with_category({"title": "Water", "category": "Construction"})["category"], "Construction")
+
+
+class PackTest(unittest.TestCase):
+    """What the engine's pack is made from: the buyer's files, the business's own facts and its papers."""
+
+    LISTED = {"slug": "wire", "title": "Tender Opportunity: E100", "tender_number": "ocds-1", "institution": "ESKOM", "status": "ACTIVE",
+              "description": "Fibre to twelve substations", "closing_date": "2027-01-18 10:00", "place_required": "1 Main Road, Rustenburg",
+              "esubmission": "No", "is_there_a_briefing_session": "Yes", "is_it_compulsory": "No", "briefing_date_and_time": "2026-12-05 10:00",
+              "briefing_venue": "N/A", "contact_person": "Buyer", "email": "N/A", "tender_documents": "",
+              "documents": [{"title": "Invitation.pdf", "url": "https://www.buyer.example/a?file=1.pdf"},
+                            {"title": "Returnables.docx", "url": "https://www.buyer.example/a?file=2.docx"},
+                            {"title": "Twice", "url": "https://www.buyer.example/a?file=1.pdf"},
+                            {"title": "Plain http", "url": "http://www.buyer.example/x.pdf"},
+                            {"title": "With a name in it", "url": "https://me@10.0.0.1/x.pdf"}, "not a file"]}
+
+    def setUp(self):
+        FX.db.defaults.clear()
+        FX.session.user = "owner@example.test"
+        STICK["user"] = None
+        FX.conf.clear()
+        self.rows = [dict(self.LISTED)]
+        access = types.SimpleNamespace(is_owner=lambda users, who: who == "owner@example.test", MANAGER_ROLES={"Business Admin"})
+        people = types.SimpleNamespace(roles=lambda who: {"manager@example.test": ["Business Admin"]}.get(who, ["Employee"]))
+        for name, new in (("_feed", lambda kind: self.rows), ("_people", lambda: (access, people)), ("_company", lambda: "Acme")):
+            self.addCleanup(setattr, m, name, getattr(m, name))
+            setattr(m, name, new)
+        FX.db.set_default("sticks_tender_answers", json.dumps({"wire": "accept", "no": "decline"}))
+
+    def test_the_brief_names_every_file_and_the_project_too(self):
+        """2026-12-28: it named none, and its link was the first file only."""
+        brief = m.project_brief(self.LISTED)
+        self.assertEqual(brief["documents"], ["Invitation.pdf", "Returnables.docx"])
+        notes = m.project_docs(brief)[0]["notes"]
+        self.assertIn("Documents:\n- Invitation.pdf\n- Returnables.docx", notes)
+        self.assertEqual(m.project_brief({"slug": "x", "title": "t"})["documents"], [])
+
+    def test_the_files_of_an_accepted_tender_and_what_the_list_says_of_handing_in(self):
+        got = m.tender_files("wire")
+        self.assertEqual([f["title"] for f in got["files"]], ["Invitation.pdf", "Returnables.docx"])
+        self.assertEqual((got["facts"]["closes"], got["facts"]["online"], got["listed"]), ("2027-01-18 10:00", False, True))
+        self.assertEqual(got["facts"]["briefing"], {"when": "2026-12-05 10:00", "where": "", "compulsory": False})
+        self.assertEqual(got["facts"]["contact"], "Buyer")  # "N/A" is no email address
+        for slug in ("no", "never"):
+            self.assertIn("Only an accepted", m.tender_files(slug)["message"])
+
+    def test_a_file_added_later_is_there_and_a_closed_listing_keeps_its_files(self):
+        m.tender_files("wire")
+        self.rows[0]["documents"] = self.LISTED["documents"][:2] + [{"title": "Addendum 1.pdf", "url": "https://www.buyer.example/3.pdf"}]
+        self.assertEqual(m.tender_files("wire")["files"][-1]["title"], "Addendum 1.pdf")
+        self.rows.clear()
+        kept = m.tender_files("wire")
+        self.assertEqual((len(kept["files"]), kept["listed"]), (3, False))
+
+    def test_what_the_business_has_on_record_and_no_more(self):
+        row = {"company_name": "Acme (Pty) Ltd", "registration_details": "Reg no 2019 / 123456 / 07", "vat_number": None,
+               "phone_no": "015 534 0000", "email": "info@acme.example", "website": None}
+        FX.db.get_value = lambda doctype, name, fields, as_dict=False: row
+        self.addCleanup(lambda: delattr(FX.db, "get_value"))
+        tables = {"Dynamic Link": [{"parent": "Shop"}, {"parent": "Head"}],
+                  "Address": [{"name": "Shop", "address_line1": "9 Side St"},
+                              {"name": "Head", "is_your_company_address": 1, "address_line1": "1 Main Rd", "city": "Musina", "pincode": "0900"}]}
+        FX.get_all = lambda doctype, **k: tables[doctype]
+        FX.db.set_default("sticks_tender_compliance", json.dumps({
+            "csd": {"held": True, "note": "maaa 0123456"}, "bbbee": {"held": True, "expires": "2020-01-01", "file": "b.pdf", "file_id": "F-9"},
+            "tax_clearance": {"held": True, "note": "PIN 12345"}}))
+        got = m.tender_business()
+        self.assertEqual(got["facts"], {"name": "Acme (Pty) Ltd", "registration_number": "2019/123456/07", "telephone": "015 534 0000",
+                                        "email": "info@acme.example", "street_address": "1 Main Rd, Musina, 0900", "csd_number": "MAAA0123456"})
+        self.assertEqual((got["papers"]["bbbee"]["expired"], got["papers"]["bbbee"]["file"], got["papers"]["csd"]["file"]), (True, "b.pdf", ""))
+
+    def test_the_papers_open_for_who_runs_the_business_and_a_stick_they_asked(self):
+        FX.db.set_default("sticks_tender_compliance", json.dumps({"csd": {"held": True, "file": "csd.pdf", "file_id": "F-1"}}))
+        no_file = type("NoFile", (ValueError,), {})
+        opened = []
+
+        def finished(reg, names):
+            opened.append(names)
+            if names == ["F-1"]:
+                return [{"fname": "csd.pdf", "fcontent": b"%PDF-1"}]
+            raise no_file("gone")
+        self.addCleanup(lambda had: [setattr(_pulsar, k, v) if v is not None else delattr(_pulsar, k) for k, v in had.items()],
+                        {k: getattr(_pulsar, k, None) for k in ("http_api", "mail_files")})
+        _pulsar.http_api = types.SimpleNamespace(session_registry=lambda: "reg")
+        _pulsar.mail_files = types.SimpleNamespace(finished=finished, NoFile=no_file)
+        good = {"name": "csd.pdf", "content": "JVBERi0x"}
+        for user, asked in (("owner@example.test", None), ("manager@example.test", None), ("stick", "owner@example.test")):
+            FX.session.user, STICK["user"] = user, asked
+            self.assertEqual(m.tender_paper("csd", "wire"), good, user)
+        opened.clear()
+        for user, asked in (("worker@example.test", None), ("stick", "worker@example.test"), ("stick", ""), ("customer@example.test", None), ("Guest", None)):
+            FX.session.user, STICK["user"] = user, asked
+            self.assertEqual(m.tender_paper("csd", "wire")["status"], "error", (user, asked))
+        FX.session.user, STICK["user"] = "owner@example.test", None
+        self.assertIn("Only an accepted", m.tender_paper("csd", "no")["message"])
+        self.assertIn("no copy", m.tender_paper("bbbee", "wire")["message"])
+        self.assertEqual(opened, [])  # nothing was read for anybody who may not
+
+    def test_staff_and_customers_see_neither_files_nor_facts(self):
+        for user in ("worker@example.test", "customer@example.test", "Guest"):
+            FX.session.user = user
+            self.assertEqual(m.tender_files("wire")["status"], "error", user)
+            self.assertEqual(m.tender_business()["status"], "error", user)
 
 
 class ComplianceUploadTest(unittest.TestCase):

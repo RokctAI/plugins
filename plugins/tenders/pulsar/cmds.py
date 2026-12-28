@@ -112,12 +112,25 @@ def _get_json(key, empty):
         return empty
 
 
+# Where an owner's words are looked for. Most buyers' titles are only a reference number ("Tender Opportunity:
+# GT/GDE/045/2026"); what the tender is for stands in its description (Claude Duet, 2026-12-28: on that day's list eight
+# telecoms words in three provinces found 1 tender in the titles and 23 with the description).
+_WORDS_IN = ("title", "focus_area", "description", "about")
+
+
+def _word_rule(word):
+    """A whole word or phrase, also with s or es after it: "radio" finds "radios" but not "radiographic", "ict" not
+    "district", "mast" not "masterclass" (the same list: reading the description by plain substrings found 120 for four
+    IT words, whole words 40)."""
+    return re.compile(r"(?<![a-z0-9])" + re.escape(word) + r"(?:s|es)?(?![a-z0-9])")
+
+
 def matches(items, prefs, answered=()):
-    """Items that fit the preferences and are not answered yet. Empty filters match all; keywords match any word
-    in the title or focus area. Closed items are left out."""
+    """Items that fit the preferences and are not answered yet. Empty filters match all; keywords match any of them as
+    a whole word in the title, focus area or description. Closed items are left out."""
     cats = {c.lower() for c in prefs.get("categories") or []}
     provs = {p.lower() for p in prefs.get("provinces") or []}
-    words = [w.lower() for w in prefs.get("keywords") or []]
+    words = [_word_rule(w.lower()) for w in prefs.get("keywords") or [] if str(w).strip()]
     out = []
     for it in items or []:
         slug = it.get("slug")
@@ -128,8 +141,8 @@ def matches(items, prefs, answered=()):
         prov = str(it.get("province", "")).lower()
         if provs and prov not in provs and prov != "national":
             continue
-        text = (str(it.get("title", "")) + " " + str(it.get("focus_area", ""))).lower()
-        if words and not any(w in text for w in words):
+        text = " ".join(str(it.get(k) or "") for k in _WORDS_IN).lower()
+        if words and not any(w.search(text) for w in words):
             continue
         out.append(it)
     return out
@@ -208,7 +221,41 @@ def project_brief(item, profile=None, today=None, kind="tender"):
         tasks.extend(document_tasks(item, profile, today or "", deadline))
     return {"title": str(item.get("title", "")).replace("Tender Opportunity: ", "").replace("Grant Opportunity: ", ""),
             "deadline": deadline, "link": item.get("direct_link") or item.get("applying_link"),
-            "documents": item.get("tender_documents"), "tasks": tasks, "source": item.get("slug")}
+            "documents": [f["title"] for f in published_files(item)], "tasks": tasks, "source": item.get("slug")}
+
+
+# What the buyer published for a tender (2026-12-28: after an accept the Stick was told of the first file only. The brief
+# read "tender_documents", which the public list leaves empty; the files are in "documents"). The Stick gets their names
+# here and opens them with the engine's tenders_read, which fetches from these addresses and from nowhere else.
+MAX_FILES, NAME_MAX = 60, 160
+
+
+def published_files(item):
+    """The files of one listing: [{"title", "url"}], https only, each address once, in the list's own order."""
+    files, seen = [], set()
+    for f in item.get("documents") if isinstance(item.get("documents"), list) else []:
+        url = str(f.get("url") or "").strip() if isinstance(f, dict) else ""
+        if not re.match(r"^https://[^\s/@]+/\S+$", url) or len(url) > 2000 or url in seen:
+            continue
+        seen.add(url)
+        files.append({"title": _clip(_known(f.get("title")) or "Document %d" % (len(files) + 1), NAME_MAX), "url": url})
+    return files[:MAX_FILES]
+
+
+def listing_facts(item):
+    """What the public list itself says about handing in: shown on the pack beside what the documents say."""
+    yes = lambda key: _known(item.get(key)).lower() == "yes"  # noqa: E731
+    out = {"title": _known(re.sub(r"^(Tender|Grant) Opportunity:\s*", "", str(item.get("title") or ""), flags=re.I)),
+           "about": _clip(_known(item.get("description")) or _known(item.get("about")), 600),
+           "number": _known(item.get("tender_number")), "buyer": _known(item.get("institution")),
+           "closes": _known(item.get("closing_date")), "place": _known(item.get("place_required")),
+           "online": yes("esubmission"), "two_envelopes": yes("two_envelope_submission"),
+           "validity_days": _known(item.get("validity_days")),
+           "contact": ", ".join(x for x in (_known(item.get(k)) for k in ("contact_person", "telephone", "email")) if x)}
+    if yes("is_there_a_briefing_session"):
+        out["briefing"] = {"when": _known(item.get("briefing_date_and_time")), "where": _known(item.get("briefing_venue")),
+                           "compulsory": yes("is_it_compulsory")}
+    return {k: v for k, v in out.items() if v not in ("", None)}
 
 
 # What a project's page says its tender or grant is about (Ray 2026-12-24: "from inside project a brief of what the
@@ -1504,8 +1551,7 @@ def project_docs(brief, kind="tender"):
     if brief.get("link"):
         notes.append("Link: %s" % brief["link"])
     if brief.get("documents"):
-        notes.append("Documents: %s" % (brief["documents"] if isinstance(brief["documents"], str)
-                                        else json.dumps(brief["documents"])))
+        notes.append("Documents:\n%s" % "\n".join("- %s" % name for name in brief["documents"]))
     project = {"doctype": "Project", "project_name": (brief.get("title") or brief.get("source") or kind)[:140],
                "status": "Open", "notes": "\n".join(notes)}
     if brief.get("deadline"):
@@ -1558,6 +1604,102 @@ def _make_project(brief, kind):
         except Exception:  # one bad task does not lose the project or the others
             fx.log_error("tender project task", fx.get_traceback())
     return doc.name
+
+
+# -- the bid pack (2026-12-28) -----------------------------------------------------------------------------------
+# The Sticks engine reads the buyer's files, holds a checklist against them and makes the pack (sticks-server
+# tender-files.ts, tender-pack.ts). Pulsar says what it may use: the files of a tender the business accepted, what the
+# business has on record about itself, and the papers its owner uploaded.
+
+def _accepted(slug, kind="tender"):
+    if _get_json("sticks_%s_answers" % kind, {}).get(slug) != "accept":
+        raise TenderError("Only an accepted %s has files to open." % kind)
+
+
+@_tender_friendly
+def tender_files(slug, kind="tender"):
+    """The buyer's published files of an accepted tender, and what the list says about handing in. Read from today's
+    list, so a file the buyer added later is there; kept beside the accept, because a closed listing leaves the list."""
+    _runs_the_business(_signed_in())
+    kind = _kind(kind)
+    _accepted(slug, kind)
+    key = "sticks_%s_files" % kind
+    kept = _get_json(key, {})
+    item = next((i for i in _feed(kind) if i.get("slug") == slug), None)
+    if item is None:
+        if slug not in kept:
+            raise TenderError("That %s is no longer listed, and its files were not kept." % kind)
+        return dict(kept[slug], listed=False)
+    now = {"facts": listing_facts(item), "files": published_files(item)}
+    if kept.get(slug) != now:
+        fx.db.set_default(key, json.dumps(dict(kept, **{slug: now})))
+    return dict(now, listed=True)
+
+
+def _company_address(company):
+    """The business's own address as one line, "" when it has none on record."""
+    links = fx.get_all("Dynamic Link", filters={"link_doctype": "Company", "link_name": company, "parenttype": "Address"},
+                       fields=["parent"])
+    names = [r["parent"] for r in links]
+    if not names:
+        return ""
+    fields = ["name", "is_your_company_address", "address_line1", "address_line2", "city", "state", "pincode"]
+    rows = [r for r in fx.get_all("Address", filters={"name": ["in", names]}, fields=fields)]
+    rows.sort(key=lambda r: (not r.get("is_your_company_address"), str(r.get("name"))))
+    return ", ".join(x for x in (_known(rows[0].get(f)) for f in fields[2:]) if x) if rows else ""
+
+
+@_tender_friendly
+def tender_business():
+    """What the business has on record about itself, for the lines of a form that only repeat a fact. Nothing that a
+    person declares, prices or signs, and no tax PIN: those stay open on the form."""
+    _runs_the_business(_signed_in())
+    company = _company()
+    row = (fx.db.get_value("Company", company, ["company_name", "registration_details", "vat_number", "phone_no", "email", "website"],
+                           as_dict=True) if company else None) or {}
+    number = re.search(r"\b(?:19|20)\d{2}\s*/\s*\d{6}\s*/\s*\d{2}\b", str(row.get("registration_details") or ""))
+    papers = _compliance()
+    csd = re.search(r"\bMAAA\s*\d{4,10}\b", papers["csd"]["note"], re.I)
+    facts = {"name": _known(row.get("company_name") or company), "vat_number": _known(row.get("vat_number")),
+             "registration_number": re.sub(r"\s", "", number.group(0)) if number else "",
+             "telephone": _known(row.get("phone_no")), "email": _known(row.get("email")),
+             "street_address": _company_address(company) if company else "",
+             "csd_number": re.sub(r"\s", "", csd.group(0)).upper() if csd else ""}
+    today = _today()
+    said = {key: {"label": label, "held": papers[key]["held"], "expires": papers[key]["expires"], "note": papers[key]["note"],
+                  "file": papers[key]["file"] if papers[key]["file_id"] else "",
+                  "expired": bool(papers[key]["expires"] and papers[key]["expires"] < today)}
+            for key, label in COMPLIANCE_DOCS}
+    return {"facts": {k: v for k, v in facts.items() if v}, "papers": said}
+
+
+@_tender_friendly
+def tender_paper(key, slug):
+    """One of the papers the owner uploaded, for the pack of a tender the business accepted. For somebody who runs the
+    business, or for a Stick that such a person asked: a tax paper is not every worker's to open."""
+    import base64
+
+    from pulsar import http_api, mail_files
+
+    user = _signed_in()
+    asked = _stick_requester(user)
+    if asked == "":
+        raise TenderError("A Stick opens the business's papers only when a person asks for the pack.")
+    stick_access, users = _people()
+    person = user if asked is None else asked
+    if not (stick_access.is_owner(users, person) or set(users.roles(person) or ()) & stick_access.MANAGER_ROLES):
+        raise TenderError("The business's papers open only for the people who run it.")
+    _accepted(slug)
+    paper = _compliance().get(str(key or "")) or {}
+    if not paper.get("file_id"):
+        raise TenderError("There is no copy of that paper on file.")
+    try:
+        file = mail_files.finished(http_api.session_registry(), [paper["file_id"]])[0]
+    except mail_files.NoFile:
+        raise TenderError("The copy of that paper can't be opened. Upload it again under Your documents.") from None
+    if len(file["fcontent"]) > MAX_UPLOAD_BYTES:
+        raise TenderError("That copy is too big (10 MB at most).")
+    return {"name": file["fname"], "content": base64.b64encode(file["fcontent"]).decode("ascii")}
 
 
 UPLOAD_TYPES = ("pdf", "jpg", "jpeg", "png")
@@ -1770,6 +1912,9 @@ _CMDS = [
                                               ("fits", None), ("note", "")], ("POST",)),
     ("api.sticks.tenders.kept", tender_kept, [], None),
     ("api.sticks.tenders.unplanned", tender_unplanned, [], ("GET", "POST")),
+    ("api.sticks.tenders.files", tender_files, [("slug", _R), ("kind", "tender")], ("POST",)),
+    ("api.sticks.tenders.business", tender_business, [], ("GET", "POST")),
+    ("api.sticks.tenders.paper", tender_paper, [("key", _R), ("slug", _R)], ("GET", "POST")),
     ("api.sticks.tenders.plan", tender_plan, [("slug", _R), ("tasks", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.equity_get", equity_get, [("space", None)], None),
     ("api.sticks.tenders.equity_set", equity_set, [("open", _R), ("space", None)], ("POST",)),
