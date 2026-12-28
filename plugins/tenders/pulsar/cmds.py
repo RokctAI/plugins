@@ -112,12 +112,25 @@ def _get_json(key, empty):
         return empty
 
 
+# Where an owner's words are looked for. Most buyers' titles are only a reference number ("Tender Opportunity:
+# GT/GDE/045/2026"); what the tender is for stands in its description (Claude Duet, 2026-12-28: on that day's list eight
+# telecoms words in three provinces found 1 tender in the titles and 23 with the description).
+_WORDS_IN = ("title", "focus_area", "description", "about")
+
+
+def _word_rule(word):
+    """A whole word or phrase, also with s or es after it: "radio" finds "radios" but not "radiographic", "ict" not
+    "district", "mast" not "masterclass" (the same list: reading the description by plain substrings found 120 for four
+    IT words, whole words 40)."""
+    return re.compile(r"(?<![a-z0-9])" + re.escape(word) + r"(?:s|es)?(?![a-z0-9])")
+
+
 def matches(items, prefs, answered=()):
-    """Items that fit the preferences and are not answered yet. Empty filters match all; keywords match any word
-    in the title or focus area. Closed items are left out."""
+    """Items that fit the preferences and are not answered yet. Empty filters match all; keywords match any of them as
+    a whole word in the title, focus area or description. Closed items are left out."""
     cats = {c.lower() for c in prefs.get("categories") or []}
     provs = {p.lower() for p in prefs.get("provinces") or []}
-    words = [w.lower() for w in prefs.get("keywords") or []]
+    words = [_word_rule(w.lower()) for w in prefs.get("keywords") or [] if str(w).strip()]
     out = []
     for it in items or []:
         slug = it.get("slug")
@@ -128,8 +141,8 @@ def matches(items, prefs, answered=()):
         prov = str(it.get("province", "")).lower()
         if provs and prov not in provs and prov != "national":
             continue
-        text = (str(it.get("title", "")) + " " + str(it.get("focus_area", ""))).lower()
-        if words and not any(w in text for w in words):
+        text = " ".join(str(it.get(k) or "") for k in _WORDS_IN).lower()
+        if words and not any(w.search(text) for w in words):
             continue
         out.append(it)
     return out
