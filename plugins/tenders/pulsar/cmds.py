@@ -667,10 +667,39 @@ def _tidy_grant_projects():
     return done
 
 
+def _fit_among(kind, prefs, slugs):
+    """Which of these finds, already raised as open cards, fit the picks as they are now (Ray 2026-12-28: "Il need the
+    app now as now il get flooded with tenders for one business"). The engine takes the unfit ones off the Asks list and
+    raises them again once a widened pick fits them while they are open. unfit names only what the picks leave out:
+    one that closed, left the list or was answered or declined is in neither list, so its card is left as it is. With
+    no picks saved nothing fits, as nothing is raised then. Without tenders here (ONLY_HERE) neither list is given."""
+    if kind == "tender" and not _tenders_for_us():
+        return {"kind": kind, "message": ONLY_HERE}
+    wanted = set(slugs)
+    answered = _get_json("sticks_%s_answers" % kind, {})
+    numbers = set(_get_json("sticks_%s_declined_numbers" % kind, []))
+    listed = [i for i in _feed(kind) if i.get("slug") in wanted] if wanted else []
+    still = [i for i in listed if i["slug"] not in answered
+             and str(i.get("tender_number") or "").strip().lower() not in numbers
+             and not (kind == "tender" and is_notice(i))
+             and str(i.get("status", "ACTIVE")).upper() in ("ACTIVE", "OPEN", "")]
+    fits = matches(still, prefs, ()) if prefs is not None else []
+    kept = {i["slug"] for i in fits}
+    found = ranked(fits, _get_json("sticks_%s_feedback" % kind, {}), _today())
+    if kind == "grant":
+        found = for_us(found, _our_country())
+    profile, today = _compliance(), _today()
+    return {"kind": kind, "fit": [dict(it, compliance_gaps=compliance_gaps(it, profile, today, kind)) for it in found],
+            "unfit": [i["slug"] for i in still if i["slug"] not in kept]}
+
+
 @_tender_friendly
-def tender_matches(kind="tender"):
+def tender_matches(kind="tender", among=None):
+    """The best new finds for the picks; with among (slugs of open cards), which of those still fit them."""
     _signed_in()
     kind = _kind(kind)
+    if among is not None:
+        return _fit_among(kind, _get_json("sticks_%s_prefs" % kind, None), _clean_list(among))
     if kind == "grant":
         try:
             _tidy_grant_projects()
@@ -1538,7 +1567,7 @@ _CMDS = [
     ("api.sticks.tenders.prefs_get", tender_prefs_get, [("kind", "tender"), ("space", None)], None),
     ("api.sticks.tenders.prefs_set", tender_prefs_set, [("kind", "tender"), ("categories", None), ("provinces", None),
                                                         ("keywords", None), ("space", None)], ("POST",)),
-    ("api.sticks.tenders.matches", tender_matches, [("kind", "tender")], None),
+    ("api.sticks.tenders.matches", tender_matches, [("kind", "tender"), ("among", None)], None),
     ("api.sticks.tenders.compliance_get", tender_compliance_get, [("space", None)], None),
     ("api.sticks.tenders.compliance_set", tender_compliance_set, [("documents", _R), ("space", None)], ("POST",)),
     ("api.sticks.tenders.compliance_upload", tender_compliance_upload, [("key", _R), ("name", _R), ("content", _R),

@@ -246,6 +246,78 @@ class Tenders(unittest.TestCase):
         self.assertEqual([i["slug"] for i in got["matches"]], ["a", "c"])
         self.assertIn("compliance_gaps", got["matches"][0])
 
+    # Ray 2026-12-28: "Il need the app now as now il get flooded with tenders for one business". The engine asks which
+    # open cards still fit the picks, and takes the others off the Asks list.
+    AMONG = [
+        {"slug": "hall", "title": "Tender Opportunity: Build a hall", "category": "Construction", "province": "Limpopo",
+         "status": "ACTIVE", "closing_date": "2099-03-01"},
+        {"slug": "clean", "title": "Tender Opportunity: Cleaning services", "category": "Services: General",
+         "province": "Gauteng", "status": "ACTIVE", "closing_date": "2099-03-01"},
+        {"slug": "shut", "title": "Tender Opportunity: Old", "category": "Services: General", "province": "Gauteng",
+         "status": "CLOSED", "closing_date": "2099-03-01"},
+        {"slug": "said", "title": "Tender Opportunity: Fence", "category": "Services: General", "province": "Gauteng",
+         "status": "ACTIVE", "closing_date": "2099-03-01"},
+        {"slug": "late", "title": "Tender Opportunity: Paint", "category": "Services: General", "province": "Gauteng",
+         "status": "ACTIVE", "closing_date": "2099-03-01"},
+    ]
+
+    def _among(self, among):
+        old, m._feed = m._feed, lambda kind: [dict(i) for i in self.AMONG]
+        try:
+            return m.tender_matches(among=among)
+        finally:
+            m._feed = old
+
+    def test_among_names_the_open_cards_that_the_picks_now_leave_out(self):
+        m.tender_prefs_set(categories=["Construction"])
+        FX.db.defaults["sticks_tender_answers"] = json.dumps({"said": "decline"})
+        got = self._among(["hall", "clean", "shut", "said", "gone"])
+        self.assertEqual([i["slug"] for i in got["fit"]], ["hall"])
+        self.assertIn("compliance_gaps", got["fit"][0])
+        # Only what the picks leave out: a closed, answered or vanished find is in neither list.
+        self.assertEqual(got["unfit"], ["clean"])
+        self.assertNotIn("matches", got)
+
+    def test_among_widened_picks_fit_again(self):
+        m.tender_prefs_set(categories=["Construction"])
+        self.assertEqual(self._among(["clean"])["unfit"], ["clean"])
+        m.tender_prefs_set(categories=["Construction", "Services: General"])
+        got = self._among(["clean"])
+        self.assertEqual(([i["slug"] for i in got["fit"]], got["unfit"]), (["clean"], []))
+
+    def test_among_with_no_picks_saved_nothing_fits(self):
+        self.assertEqual(self._among(["hall"]), {"kind": "tender", "fit": [], "unfit": ["hall"]})
+
+    def test_among_nothing_named_reads_no_list(self):
+        def boom(kind):
+            raise AssertionError("the list was read")
+        old, m._feed = m._feed, boom
+        try:
+            self.assertEqual(m.tender_matches(among=[]), {"kind": "tender", "fit": [], "unfit": []})
+        finally:
+            m._feed = old
+
+    def test_among_reads_the_picks_of_its_own_business_only(self):
+        for v in SPACES.values():
+            v.clear()
+        m.tender_prefs_set(categories=["Construction"], space="other")  # another business picks only Construction
+        m.tender_prefs_set(categories=["Services: General"])  # this one picks cleaning
+        got = self._among(["hall", "clean"])
+        self.assertEqual(([i["slug"] for i in got["fit"]], got["unfit"]), (["clean"], ["hall"]))
+
+    def test_among_when_the_list_fails_says_neither(self):
+        m.tender_prefs_set(categories=["Construction"])
+
+        def down(kind):
+            raise RuntimeError("feed down")
+        old, m._feed = m._feed, down
+        try:
+            got = m.tender_matches(among=["hall"])
+        finally:
+            m._feed = old
+        self.assertEqual(got["status"], "error")
+        self.assertNotIn("unfit", got)
+
     def test_ranked_drops_too_soon_and_marks_urgent(self):
         items = [{"slug": "late", "closing_date": "2026-12-30", "category": "x"},
                  {"slug": "soon", "closing_date": "2026-12-02", "category": "x"},
