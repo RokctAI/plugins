@@ -13,14 +13,17 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 """Which countries a grant is for, read from its listing's own words (Ray 2026-12-26: he was offered grants for Indian
-and Portuguese startups). The public grant list has no field for the country: it stands in the title ("(Portugal)",
-"for Indian Startups"), in the funder's name ("Government of Canada") or in the funder's web address (ffg.at).
+and Portuguese startups). The public grant list names the countries of nearly every grant, as its source gives them (``countries``;
+Ray 2026-12-28: "Sticks is not checking countries"), and then only they count. A grant without them is read by its title
+("(Portugal)", "for Indian Startups").
 
 Pure code, no model and no network. ``open_to`` answers one of three:
 - "yes": the listing names the business's own country, its continent, or the whole world;
-- "no": it names another place and none of those, or says nothing and the funder's own site stands under another
-  country's domain;
-- "unclear": it says nothing at all. The card then tells the owner so.
+- "no": it names another place and none of those;
+- "unclear": it names no country. It counts as open to the whole world (Ray 2026-12-28: "If no named can't it treat as
+  global?") and is offered to everybody; the card tells the owner that the listing doesn't say. Where the funder itself
+  sits never keeps a business out: a funder in Germany may well pay for work anywhere.
+A business whose own records name no country gets what is open to everybody or names no country.
 """
 
 import re
@@ -218,11 +221,11 @@ ZW AF Zimbabwe, Zimbabwean
 _REGIONS = {
     "AF": ("Africa", "African", "Africans", "Pan-African", "Sub-Saharan"),
     "EU": ("Europe", "European", "EU", "E.U.", "Nordic", "Baltic", "Balkans", "Scandinavian", "EEA", "ESA", "Eureka Network"),
-    "AS": ("Asia", "Asian", "ASEAN", "Mekong", "Middle East", "GCC", "Central Asia"),
+    "AS": ("Asia", "Asian"),
     "AM": ("Latin America", "Latin American", "Caribbean", "North America", "South America", "CARICOM"),
     "OC": ("Pacific", "Oceania", "Pacific Islands"),
 }
-# Parts of Africa, and who is in them; a business elsewhere in Africa isn't meant.
+# Parts of a continent, and who is in them; a business elsewhere on it isn't meant.
 _PARTS = {
     ("Southern Africa", "Southern African", "SADC"): "AO BW CD KM LS MG MW MU MZ NA SC SZ TZ ZA ZM ZW",
     ("East Africa", "East African", "Eastern Africa", "EAC", "Horn of Africa"): "BI CD DJ ER ET KE RW SO SS TZ UG",
@@ -230,9 +233,20 @@ _PARTS = {
     ("North Africa", "North African", "Northern Africa", "Maghreb"): "DZ EG LY MA MR SD TN",
     ("MENA",): "AE BH DZ EG IL IQ IR JO KW LB LY MA OM PS QA SA SY TN YE",
     ("Central Africa", "Central African", "Sahel"): "BF CD CF CM GA GQ ML MR NE TD",
+    ("Middle East", "Middle Eastern"): "AE BH EG IL IQ IR JO KW LB OM PS QA SA SY TR YE",
+    ("GCC",): "AE BH KW OM QA SA",
+    ("ASEAN", "South East Asia", "Southeast Asia", "South-East Asia"): "BN KH ID LA MM MY PH SG TH TL VN",
+    ("Mekong",): "KH LA MM TH VN",
+    ("Central Asia",): "KG KZ TJ TM UZ",
 }
-WORLD = ("global", "globally", "worldwide", "around the world", "international", "internationally", "developing countries",
-         "low- and middle-income", "any country", "all countries", "emerging markets", "global south", "BRICS")
+WORLD = ("global", "globally", "worldwide", "around the world", "international", "internationally", "any country",
+         "all countries")
+# Richer countries, which "developing countries" and its like leave out (the World Bank's high-income group, for the
+# countries above; the ones on its edge are left in, so that nobody there misses a grant).
+_RICH = frozenset("AD AE AT AU BE BH BN CA CH CY CZ DE DK EE ES FI FR GB GR HK HR HU IE IL IS IT JP KR KW LI LT LU LV MC "
+                  "MT NL NO NZ OM PL PT QA RO SA SE SG SI SK TW US".split())
+_POORER = ("developing countries", "developing country", "developing nations", "developing world", "low- and middle-income",
+           "low and middle income", "low-income countries", "emerging markets", "emerging economies", "global south", "LMICs")
 # Two-letter domains that anybody uses, whatever country they were made for.
 _ANYBODYS = frozenset("AI AM CC CO FM GG IO LA LY ME SO TO TV WS SH".split())
 
@@ -249,6 +263,9 @@ for _continent, _names in _REGIONS.items():
 for _names, _codes in _PARTS.items():
     for _n in _names:
         _NAMES[_n] = frozenset(_codes.split())
+for _n in _POORER:
+    _NAMES[_n] = frozenset(COUNTRIES) - _RICH
+_NAMES["BRICS"] = frozenset("AE BR CN EG ET ID IN IR RU ZA".split())
 # The longest name first, so that "South Sudan" isn't read as "Sudan", nor "Papua New Guinea" as "Guinea". Names of
 # two or three capitals count only in capitals ("US", never "us").
 _EXACT = {n for n in _NAMES if n.replace(".", "").isupper()}
@@ -274,6 +291,11 @@ def code_of(country):
     return next(iter(found)) if len(found) == 1 else ""
 
 
+def name_of(code):
+    """The country's name as a person writes it ("South Africa"), or ""."""
+    return next((n for n, v in _NAMES.items() if v == {code}), "") if code in COUNTRIES else ""
+
+
 def named(text):
     """Every place that a text names, each as the set of its countries."""
     text = str(text or "")
@@ -291,28 +313,48 @@ def _domain(link):
     return frozenset((end,)) if end in COUNTRIES and end not in _ANYBODYS else frozenset()
 
 
-def open_to(item, country):
-    """Whether a business in this country (two letters) may be meant by a grant: "yes", "no" or "unclear"."""
-    if country not in COUNTRIES:
-        return "unclear"
-    link = str(item.get("applying_link") or "")
-    # The words about the grant itself come first: "Government of Canada" may well fund a call for Africa.
-    call = " / ".join(str(item.get(k) or "") for k in ("title", "country", "countries", "eligibility"))
-    call += " / " + re.sub(r"[-_]+", " ", str(item.get("slug") or ""))
-    places = named(call)
+def _said(text, country):
+    """What words about the grant itself say for this country: "yes", "no", or "" when they name no place."""
+    places = named(text)
     if any(country in p for p in places):
         return "yes"
     if places:
         return "no"
-    if _WORLDWIDE.search(call):
-        return "yes"
+    return "yes" if _WORLDWIDE.search(text) else ""
+
+
+def for_everybody(item):
+    """Whether a grant is open to businesses of every country: it says so, or its list names nearly all of them."""
+    listed = str(item.get("countries") or item.get("country") or "")
+    text = listed or str(item.get("title") or "")
+    places = named(text)
+    if places:
+        return len(frozenset().union(*places)) >= 0.9 * len(COUNTRIES)
+    return bool(_WORLDWIDE.search(text))
+
+
+def open_to(item, country):
+    """Whether a business in this country (two letters) may be meant by a grant: "yes", "no" or "unclear"."""
+    if country not in COUNTRIES:
+        if for_everybody(item):
+            return "yes"
+        return "no" if any(named(item.get(k)) for k in ("countries", "country", "title", "eligibility")) else "unclear"
+    # The countries that the source lists decide alone: "Africa Prize" may well be for Nigeria only.
+    listed = _said(" / ".join(str(item.get(k) or "") for k in ("countries", "country")), country)
+    if listed:
+        return listed
+    link = str(item.get("applying_link") or "")
+    # Then the words about the grant itself: "Government of Canada" may well fund a call for Africa.
+    call = " / ".join((str(item.get("title") or ""), str(item.get("eligibility") or ""),
+                       re.sub(r"[-_]+", " ", str(item.get("slug") or ""))))
+    said = _said(call, country)
+    if said:
+        return said
     # undp.org/south-africa/...: the page of the funder's own office here.
     if any(p == {country} for p in named(re.sub(r"[-_/]+", " ", link))):
         return "yes"
     funder = str(item.get("organization") or "")
     if _WORLDWIDE.search(funder):  # "German Corporation for International Cooperation" pays far from home
         return "unclear"
-    places = named(funder) or [p for p in (_domain(link),) if p]
-    if not places:
-        return "unclear"
-    return "yes" if any(country in p for p in places) else "no"
+    places = named(funder) or [_domain(link)]
+    return "yes" if any(country in p for p in places) else "unclear"
