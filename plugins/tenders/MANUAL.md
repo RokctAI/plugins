@@ -34,4 +34,15 @@ more than one business picks the space at the top of that screen first: each bus
    `tenders.paper` hands out one of the uploaded papers to who runs the business, or to a Stick that such a person asked.
    The Sticks engine opens the files, holds the checklist against them and makes the pack.
 
+7. Reminders. `tenders.reminders` answers once each, by day only and only to the owner's own Stick: a bid that closes in
+   seven, three or one day with work open, a last day with nothing that says it was handed in, and a paper that runs out in
+   thirty or seven days or did. Papers that only some tenders ask for (good standing, CIPC, municipal account, financial
+   statements, bank letter) are kept and watched like the four usual ones, but never called missing.
+
+8. Who wins at a buyer. `tenders.market` reads `pulsar/market.json`, made from the published awards up to the day it names.
+   It holds no prices on purpose: the published amounts are wrong too often (see `pulsar/market.py`). Only names that read as
+   a company's stand in it.
+
+9. How a bid ended is marked by hand on its project, or by the owner's answer to the Stick's question (`tenders.result`).
+
 The Sticks side (the `tenders_*` tools and the portal Submit lock) is built into the Sticks engine.
