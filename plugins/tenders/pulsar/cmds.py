@@ -487,12 +487,15 @@ def _our_country():
     try:
         company = _company()
         return places.code_of(fx.db.get_value("Company", company, "country") if company else fx.db.get_default("country"))
-    except Exception:  # then every grant is "unclear", which its card says
+    except Exception:  # then only what is open to everybody, or names no country, is offered (places.open_to)
         fx.log_error("grant country", fx.get_traceback())
         return ""
 
 
 ONLY_HERE = "We only know public tenders in South Africa for now. Grants are for other countries too."
+
+
+NO_COUNTRY = "This business's records don't name its country, so only grants that are open to every country, or name none, are shown."
 
 
 def _tenders_for_us():
@@ -503,10 +506,15 @@ def _tenders_for_us():
 
 def for_us(items, country):
     """The grants a business in this country may apply for (Ray 2026-12-26: he was offered grants for Indian and
-    Portuguese startups). One for another place is left out. One whose listing doesn't say comes after the ones that do,
-    and carries open_to "unclear", so that its card can say so."""
+    Portuguese startups). One for another place is left out. One whose listing names no country counts as
+    open to all, in its own place in the list, and carries open_to "unclear", so that its card can say so."""
     said = [dict(i, open_to=places.open_to(i, country)) for i in items if not is_article(i)]
-    return [i for i in said if i["open_to"] == "yes"] + [i for i in said if i["open_to"] == "unclear"]
+    name = places.name_of(country)
+    if name:  # on the card, in the owner's sight, beside why it fits their picks
+        said = [dict(i, fit_reasons=["Open to businesses in %s" % name] + (
+            ["Matches your work in %s" % str(i["category"]).lower()] if i.get("category") else [])) if i["open_to"] == "yes" else i
+                for i in said]
+    return [i for i in said if i["open_to"] != "no"]
 
 
 def compliance_gaps(item, profile, today, kind="tender"):
@@ -756,10 +764,10 @@ def _fit_among(kind, prefs, slugs):
              and not (kind == "tender" and is_notice(i))
              and str(i.get("status", "ACTIVE")).upper() in ("ACTIVE", "OPEN", "")]
     fits = matches(still, prefs, ()) if prefs is not None else []
+    if kind == "grant":  # a card raised before its list named the countries, or an article, goes too
+        fits = for_us(fits, _our_country())
     kept = {i["slug"] for i in fits}
     found = ranked(fits, _get_json("sticks_%s_feedback" % kind, {}), _today())
-    if kind == "grant":
-        found = for_us(found, _our_country())
     profile, today = _compliance(), _today()
     return {"kind": kind, "fit": [dict(it, compliance_gaps=compliance_gaps(it, profile, today, kind)) for it in found],
             "unfit": [i["slug"] for i in still if i["slug"] not in kept]}
@@ -796,10 +804,12 @@ def tender_matches(kind="tender", among=None):
     fresh = [i for i in listed if str(i.get("tender_number") or "").strip().lower() not in numbers
              and not (kind == "tender" and is_notice(i))]
     found = ranked(matches(fresh, prefs, answered), _get_json("sticks_%s_feedback" % kind, {}), today)
+    home = _our_country() if kind == "grant" else ""
     if kind == "grant":
-        found = for_us(found, _our_country())
+        found = for_us(found, home)
     shown = [dict(it, compliance_gaps=compliance_gaps(it, profile, today, kind)) for it in found[:MAX_MATCHES]]
-    return {"kind": kind, "matches": shown, "more": max(0, len(found) - MAX_MATCHES)}
+    out = {"kind": kind, "matches": shown, "more": max(0, len(found) - MAX_MATCHES)}
+    return dict(out, message=NO_COUNTRY) if kind == "grant" and not home else out
 
 
 @_tender_friendly

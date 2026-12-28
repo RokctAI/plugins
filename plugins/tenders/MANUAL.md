@@ -17,10 +17,11 @@ more than one business picks the space at the top of that screen first: each bus
    (`tenders.briefings_heard`).
    What a business accepted and its Stick never planned is named by `tenders.unplanned`; the engine has each planned once.
 
-4. A grant is offered only where the business may apply. The public list has no field for the country, so
-   `pulsar/places.py` reads it from the title, the funder and the funder's web address, against the country of the
-   business's Company. One for another place is left out; one that doesn't say comes last and its card says so. Articles
-   on the grant list ("How do I ...?") are never offered.
+4. A grant is offered only where the business may apply. The public list names a grant's countries as its source gives
+   them, and `pulsar/places.py` holds them against the country of the business's Company ("Africa", "SADC", "developing
+   countries" and "worldwide" count too). Without them it reads the title. One for another place is left
+   out; one whose source names no country counts as open to all, and its card says that the listing doesn't say. A business
+   whose records name no country gets only what is open to everybody or names no country. Articles on the grant list ("How do I ...?") are never offered.
 
 5. Investors (equity) are off for every business until its owner switches on "Open to investors" on the Tenders and
    grants screen. Then a Stick may suggest them, at most once in half a year, and only when the rules in

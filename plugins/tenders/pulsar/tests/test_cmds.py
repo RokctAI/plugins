@@ -443,7 +443,8 @@ class Tenders(unittest.TestCase):
         feed = [{"slug": "%s%d" % (sort, n), "title": "Tender Opportunity: " + title, "about": words, "tender_number": "N%s%d" % (sort, n),
                  "category": "Construction", "closing_date": "2026-12-20", "status": "ACTIVE"}
                 for sort, rows in (("letter", letters), ("open", open_ones)) for n, (title, words) in enumerate(rows)]
-        old, m._feed = m._feed, lambda kind: feed
+        old, m._feed = (m._feed, m._our_country), lambda kind: feed
+        m._our_country = lambda: "ZA"
         try:
             m.tender_prefs_set(categories="Construction")
             got = m.tender_matches()
@@ -453,16 +454,16 @@ class Tenders(unittest.TestCase):
             m.tender_prefs_set(kind="grant", categories="Construction")
             self.assertEqual(len(m.tender_matches("grant")["matches"]) + m.tender_matches("grant")["more"], len(feed))
         finally:
-            m._feed = old
+            m._feed, m._our_country = old
 
     # Rows of the public list as they stood on 2026-12-26: (what the grant is, its funder, its page, for a business here).
     GRANTS = (
         ("InovIA: Vouchers for Innovation Program (Portugal)", "FCT", "https://www.fct.pt/financiamento/", "no"),
         ("CFAs: FinGlobe Open Challenge Programme 3.0 for Indian Startups", "Sayuj", "https://sayuj.net/contest-detail", "no"),
-        ("Apply for Dubbing High-Quality Foreign Children\u2019s Films", "Nederlands Filmfonds", "https://www.filmfonds.nl/subsidies/", "no"),
-        ("Broadband Expansion", "FFG", "https://www.ffg.at/Breitband2030/", "no"),
-        ("Call for Defence Electronics Manufacturing Support", "European Commission", "https://ec.europa.eu/info/", "no"),
-        ("Call for Expression of Interest for Tech-Savvy SMEs", "Mantra", "https://mantra-project.eu/", "no"),
+        ("Apply for Dubbing High-Quality Foreign Children\u2019s Films", "Nederlands Filmfonds", "https://www.filmfonds.nl/subsidies/", "unclear"),
+        ("Broadband Expansion", "FFG", "https://www.ffg.at/Breitband2030/", "unclear"),
+        ("Call for Defence Electronics Manufacturing Support", "European Commission", "https://ec.europa.eu/info/", "unclear"),
+        ("Call for Expression of Interest for Tech-Savvy SMEs", "Mantra", "https://mantra-project.eu/", "unclear"),
         ("Expanding into International Markets (Canada)", "Government of Canada", "https://agriculture.canada.ca/en", "no"),
         ("Energy Transition Challenge Fund \u2013 Nigeria: Commercial Window", "AECF (Africa Enterprise Challenge Fund)", "https://www.aecfafrica.org/", "no"),
         ("West African Food Fund", "Trust", "https://trust.org/", "no"),
@@ -500,8 +501,6 @@ class Tenders(unittest.TestCase):
         said = {i["title"].replace("Grant Opportunity: ", ""): i["open_to"] for i in got}
         for title, _o, _l, want in self.GRANTS:
             self.assertEqual(said.get(title, "no"), want, title)
-        # the ones that say so come first
-        self.assertEqual([i["open_to"] for i in got], sorted((i["open_to"] for i in got), reverse=True))
 
     def test_an_article_is_no_grant(self):
         got, _cats = self._grants()
@@ -512,10 +511,58 @@ class Tenders(unittest.TestCase):
         self.assertIn("Grant Opportunity: " + self.GRANTS[0][0], [i["title"] for i in got])
         self.assertNotIn("Grant Opportunity: " + self.GRANTS[10][0], [i["title"] for i in got])
 
-    def test_without_a_known_country_nothing_is_left_out_unsaid(self):
+    def test_a_business_without_a_country_gets_only_what_is_open_to_everybody_or_names_none(self):
         got, _cats = self._grants("")
-        self.assertEqual({i["open_to"] for i in got}, {"unclear"})
-        self.assertEqual(len(got), len(self.GRANTS))
+        want = {t for t, _o, _l, w in self.GRANTS if w == "unclear"} | {
+            "Fintech prize, open to founders worldwide", "Women in Business Fund", "Call for CreativeTech Startups to join Timbuktoo Launchpad"}
+        self.assertEqual({i["title"].replace("Grant Opportunity: ", "") for i in got}, want)
+
+    def test_a_grant_that_names_no_country_is_offered_to_every_business(self):
+        """Ray 2026-12-28: "If no named can't it treat as global?" """
+        silent = {"slug": "s", "title": "Open call", "organization": "Australian Department of Defence",
+                  "applying_link": "https://fund.org.au/call", "countries": "Climate Change, Technology"}
+        for country in ("ZA", "KE", "DE", "IN", ""):
+            self.assertEqual([i["open_to"] for i in m.for_us([silent], country)], ["unclear"], country)
+        self.assertEqual(m.places.open_to(silent, "AU"), "yes")
+
+    def test_the_countries_of_the_source_decide(self):
+        """Ray 2026-12-28: "Sticks is not checking countries". Shaped like rows of the list of that day."""
+        everywhere = ", ".join(n for n in ("Albania", "Algeria", "Kenya", "South Africa", "Turkey"))
+        for title, countries, here, kenya, germany in (
+                ("Ventures Growth Funding for Start-ups", "Egypt, Kenya, Nigeria, Rwanda, South Africa, Tanzania", "yes", "yes", "no"),
+                ("Africa Prize for young firms", "Nigeria", "no", "no", "no"),  # the title says more than the source allows
+                ("SMART Call 10", "Austria, Belgium, South Africa", "yes", "no", "no"),
+                ("Growth Accelerator Program", "Kenya, Rwanda", "no", "yes", "no"),
+                ("Trade grant", everywhere, "yes", "yes", "no"),
+                ("Green fund", "Africa", "yes", "yes", "no"),
+                ("Green fund", "SADC", "yes", "no", "no"),
+                ("Green fund", "Developing countries", "yes", "yes", "no"),
+                ("Green fund", "Worldwide", "yes", "yes", "yes"),
+                ("Green fund (Portugal)", "Worldwide", "yes", "yes", "yes"),
+                ("Green fund", "Middle East", "no", "no", "no"),
+                ("Startup Foundry, Cohort 4", "", "unclear", "unclear", "unclear")):
+            item = {"title": title, "countries": countries, "applying_link": "https://fund.org/", "slug": "x"}
+            self.assertEqual([m.places.open_to(item, c) for c in ("ZA", "KE", "DE")], [here, kenya, germany], (title, countries))
+        self.assertEqual(m.places.open_to({"title": "x", "countries": "Asia Pacific, Europe, MENA, United States, Canada"}, "ZA"), "no")
+
+    def test_the_card_says_where_the_business_may_apply_from(self):
+        got = {i["slug"]: i for i in m.for_us([
+            {"slug": "yes", "title": "A", "countries": "Kenya, South Africa", "category": "Energy"},
+            {"slug": "none", "title": "B", "category": "Energy"}, {"slug": "no", "title": "C", "countries": "India"}], "ZA")}
+        self.assertEqual(got["yes"]["fit_reasons"], ["Open to businesses in South Africa", "Matches your work in energy"])
+        self.assertEqual((got["none"]["open_to"], "fit_reasons" in got["none"], "no" in got), ("unclear", False, False))
+
+    def test_an_open_card_for_another_country_leaves_the_asks(self):
+        feed = [{"slug": s, "title": "Grant Opportunity: " + s, "countries": c, "deadline": "2099-01-01", "category": "Energy"}
+                for s, c in (("here", "South Africa"), ("india", "India"), ("unsaid", ""))]
+        old = (m._feed, m._our_country)
+        m._feed, m._our_country = (lambda kind: feed), (lambda: "ZA")
+        try:
+            m.tender_prefs_set(kind="grant", everything=True)
+            got = m.tender_matches("grant", among=["here", "india", "unsaid"])
+        finally:
+            m._feed, m._our_country = old
+        self.assertEqual(([i["slug"] for i in got["fit"]], got["unfit"]), (["here", "unsaid"], ["india"]))
 
     def test_a_business_abroad_is_offered_no_south_african_tender(self):
         m.tender_prefs_set(categories="Construction")
