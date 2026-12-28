@@ -8,7 +8,7 @@
   "plans": ["all"],
   "sides": {
     "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["linkedin_profile", "linkedin_post"]}
+    "sticks": {"entry": "sticks/index.ts", "tools": ["linkedin_profile", "linkedin_post", "linkedin_waiting", "linkedin_cancel"]}
   },
   "auth": "oauth2",
   "platform_keys": ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET"],
@@ -19,7 +19,7 @@
     "docs_url": "https://www.linkedin.com/help/linkedin",
     "support_url": "https://www.linkedin.com/help/linkedin",
     "tagline": "Posts on your own profile",
-    "about": "Connect LinkedIn so your Sticks can write posts for your own profile. You see the whole post, with its picture, and it goes up only after your yes, every time. Your Sticks read your name to say whose profile it is, and nothing else: no messages, comments, likes or other people. You sign in on LinkedIn's own page, so we never see your password. We keep LinkedIn's key and your LinkedIn number until you disconnect. LinkedIn ends the key after about two months, then you connect again. You can also take it back in LinkedIn's own settings.",
+    "about": "Connect LinkedIn so your Sticks can write posts for your own profile. You see the whole post, with its picture or video, and it goes up only after your yes, every time: right away, or at the time you said yes to. What waits stands here, and you can take it back. Your Sticks read your name to say whose profile it is, and nothing else: no messages, comments, likes or other people. You sign in on LinkedIn's own page, so we never see your password. We keep LinkedIn's key and your LinkedIn number until you disconnect. LinkedIn ends the key after about two months, then you connect again. You can also take it back in LinkedIn's own settings.",
     "made_by": "LinkedIn",
     "made_by_url": "https://www.linkedin.com",
     "privacy_url": "https://www.linkedin.com/legal/privacy-policy",
@@ -27,7 +27,9 @@
     "prompts": ["Write a LinkedIn post about what we finished this week."],
     "tools": [
       {"name": "linkedin_profile", "title": "See whose profile is connected", "asks": false},
-      {"name": "linkedin_post", "title": "Post on your profile", "asks": true}
+      {"name": "linkedin_post", "title": "Post on your profile", "asks": true},
+      {"name": "linkedin_waiting", "title": "See the posts that wait for their time", "asks": false},
+      {"name": "linkedin_cancel", "title": "Take back a post that waits", "asks": true}
     ]
   }
 }
