@@ -98,17 +98,17 @@ class Tenders(unittest.TestCase):
     def test_cmds_keep_their_names_and_writes_are_post(self):
         names = {p: k["methods"] for p, k in REGISTERED}
         self.assertEqual(set(names), {"api.sticks.tenders." + n for n in (
-            "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted",
+            "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted", "result",
             "plan", "open_project", "briefings", "my_briefings", "briefing_send", "briefing_words", "briefings_heard",
             "equity_get", "equity_set", "equity_check", "equity_shown", "equity_answer", "unplanned",
-            "files", "business", "paper", "keep", "kept")})
-        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "files", "briefings", "briefing_send", "briefing_words",
+            "files", "business", "paper", "reminders", "market", "keep", "kept")})
+        for w in ("prefs_set", "result", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "files", "briefings", "reminders", "briefing_send", "briefing_words",
                   "briefings_heard", "keep", "equity_set", "equity_check", "equity_shown", "equity_answer"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
         named = {p for p, k in REGISTERED if k.get("spaces")}  # answer at the platform address, for a picked business
         self.assertEqual(named, {"api.sticks.tenders." + n for n in (
-            "prefs_get", "prefs_set", "compliance_get", "compliance_set", "compliance_upload", "equity_get", "equity_set")})
+            "prefs_get", "prefs_set", "compliance_get", "compliance_set", "compliance_upload", "result", "equity_get", "equity_set")})
 
     def test_filters_keep_national_and_drop_closed(self):
         got = [i["slug"] for i in m.matches(ITEMS, {"categories": ["construction"], "provinces": ["Limpopo"]})]
@@ -1358,11 +1358,192 @@ class PackTest(unittest.TestCase):
         self.assertIn("no copy", m.tender_paper("bbbee", "wire")["message"])
         self.assertEqual(opened, [])  # nothing was read for anybody who may not
 
+    def test_a_bid_is_won_with_its_amount_and_counts_as_handed_in(self):
+        got = m.tender_result("wire", "Won", value="R 1 250 000,50", note="  Twelve\nsubstations ")
+        self.assertEqual(got, {"status": "saved", "result": {"result": "won", "at": m._today(), "note": "Twelve substations", "value": 1250000.5}})
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_submissions"]), {"wire": {"reference": "", "at": "", "how": "owner"}})
+        self.assertEqual(m.tender_result("wire", "lost", value="7")["result"], {"result": "lost", "at": m._today(), "note": ""})
+        self.assertEqual(m.tender_result("wire")["result"], None)  # taken back
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_results"]), {})
+
+    def test_a_withdrawn_bid_was_not_handed_in_and_a_portals_record_stays(self):
+        self.assertEqual(m.tender_result("wire", "withdrawn")["result"]["result"], "withdrawn")
+        self.assertNotIn("sticks_tender_submissions", FX.db.defaults)
+        sent = m.tender_submitted("wire", "REF1")["submission"]
+        m.tender_result("wire", "won")
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_submissions"]), {"wire": sent})
+
+    def test_a_result_that_is_none_changes_nothing(self):
+        for slug, result, value in (("no", "won", None), ("never", "won", None), ("wire", "maybe", None), ("wire", "won", "a lot"),
+                                    ("wire", "won", "-5"), ("wire", "won", "0"), ("wire", "won", "1.2.3")):
+            self.assertEqual(m.tender_result(slug, result, value=value)["status"], "error", (slug, result, value))
+        self.assertNotIn("sticks_tender_results", FX.db.defaults)
+
+    def test_who_may_say_how_a_bid_ended(self):
+        for user, asked in (("worker@example.test", None), ("customer@example.test", None), ("Guest", None), ("stick", "owner@example.test")):
+            FX.session.user, STICK["user"] = user, asked
+            self.assertEqual(m.tender_result("wire", "won")["status"], "error", (user, asked))
+        # The owner's tap on "Did you win this tender?": the engine sends it for the owner, and for nobody else.
+        for asked in ("worker@example.test", "manager@example.test", ""):
+            STICK["user"] = asked
+            self.assertEqual(m.tender_result("wire", "won", tapped=1)["status"], "error", asked)
+        STICK["user"] = "owner@example.test"
+        self.assertEqual(m.tender_result("wire", "won", tapped=1)["status"], "saved")
+        m.tender_result("wire", tapped=1)
+        FX.db.defaults.pop("sticks_tender_results")
+        FX.session.user, STICK["user"] = "owner@example.test", None
+        self.assertEqual(m.tender_result("wire", "won", space="locked")["message"], "You do not manage that space.")
+        self.assertEqual(m.tender_result("wire", "won", space="other")["status"], "error")  # another business never accepted it
+        self.assertNotIn("sticks_tender_results", FX.db.defaults)
+        FX.session.user = "manager@example.test"
+        self.assertEqual(m.tender_result("wire", "won")["status"], "saved")
+
     def test_staff_and_customers_see_neither_files_nor_facts(self):
         for user in ("worker@example.test", "customer@example.test", "Guest"):
             FX.session.user = user
             self.assertEqual(m.tender_files("wire")["status"], "error", user)
             self.assertEqual(m.tender_business()["status"], "error", user)
+
+
+class NothingLostTest(unittest.TestCase):
+    """What the older tender app did and Sticks had lost (Ray 2026-12-28: "Verify we didn't lose anything"): reminders
+    before a bid closes and before a paper runs out, the grade check, the papers that only some tenders ask for, and who
+    wins at a buyer."""
+
+    OWNER = "owner@example.test"
+
+    def setUp(self):
+        FX.db.defaults.clear()
+        FX.conf.clear()
+        FX.session.user = "chief@sticks.local"
+        STICK["user"] = self.OWNER
+        self.projects = {"P-1": {"project_name": "Fibre in Musina", "status": "Open", "expected_end_date": "2027-01-08"}}
+        self.tasks = [{"project": "P-1", "subject": s, "status": st} for s, st in (
+            ("Price schedule", "Open"), ("Read the documents", "Completed"), ("Method statement", "Open"), ("Sign", "Open"), ("Copies", "Overdue"))]
+        self.listed = [{"slug": "fibre", "institution": "Transnet"}]
+        access = types.SimpleNamespace(is_owner=lambda users, who: who == self.OWNER, MANAGER_ROLES={"Business Admin"})
+        people = types.SimpleNamespace(roles=lambda who: ["Employee"])
+        fakes = [(FX.db, "exists", lambda *a: True), (FX.db, "get_value", lambda d, name, f, as_dict=False: self.projects.get(name)),
+                 (FX, "get_all", lambda d, filters=None, fields=None, **k: [t for t in self.tasks if t["project"] == filters["project"]]),
+                 (m, "_people", lambda: (access, people)), (m, "_feed", lambda kind: self.listed if kind == "tender" else [])]
+        for on, name, fake in fakes:
+            self.addCleanup(lambda on=on, name=name, had=getattr(on, name, None): setattr(on, name, had) if had else delattr(on, name))
+            setattr(on, name, fake)
+        FX.db.set_default("sticks_tender_answers", json.dumps({"fibre": "accept"}))
+        FX.db.set_default("sticks_tender_projects", json.dumps({"fibre": "P-1"}))
+
+    def closing(self, now):
+        got = m.tender_reminders(now)
+        self.assertNotIn("message", got, got)
+        return got["closing"]
+
+    def test_a_bid_that_closes_with_work_open_is_named_at_seven_three_and_one_day_once_each(self):
+        self.assertEqual(self.closing("2026-12-31 09:00"), [])  # eight days before
+        (one,) = self.closing("2027-01-01 09:00")
+        self.assertEqual((one["title"], one["left"], one["open"], one["more"]),
+                         ("Fibre in Musina", 7, ["Price schedule", "Method statement", "Sign"], 1))
+        self.assertEqual(self.closing("2027-01-01 10:00"), [])
+        self.assertEqual(self.closing("2027-01-03 09:00"), [])
+        self.assertEqual([c["left"] for d in ("05", "06", "07", "08") for c in self.closing("2027-01-%s 09:00" % d)], [3, 1])
+        self.assertEqual(self.closing("2027-01-09 09:00"), [])  # closed
+
+    def test_a_day_that_was_missed_is_said_at_the_next_look(self):
+        self.assertEqual([c["left"] for c in self.closing("2027-01-06 09:00")], [2])
+
+    def test_a_closing_date_that_moved_counts_again(self):
+        self.closing("2027-01-05 09:00")
+        self.projects["P-1"]["expected_end_date"] = "2027-01-22"
+        self.assertEqual([c["left"] for c in self.closing("2027-01-15 09:00")], [7])
+
+    def test_nothing_is_said_of_a_bid_that_went_in_ended_or_was_put_away(self):
+        for key, value in (("sticks_tender_submissions", {"fibre": {}}), ("sticks_tender_results", {"fibre": {"result": "withdrawn"}})):
+            FX.db.set_default(key, json.dumps(value))
+            self.assertEqual(self.closing("2027-01-07 09:00"), [])
+            del FX.db.defaults[key]
+        self.projects["P-1"]["status"] = "Cancelled"
+        self.assertEqual(self.closing("2027-01-07 09:00"), [])
+
+    def test_with_nothing_open_only_the_last_day_asks_whether_it_went_in(self):
+        for t in self.tasks:
+            t["status"] = "Completed"
+        self.assertEqual(self.closing("2027-01-01 09:00"), [])
+        (one,) = self.closing("2027-01-07 09:00")
+        self.assertEqual(one["open"], [])
+
+    def test_a_paper_is_named_a_month_and_a_week_before_and_when_it_ran_out(self):
+        FX.db.set_default("sticks_tender_compliance", json.dumps({
+            "tax_clearance": {"held": True, "expires": "2027-03-31"}, "coida": {"held": True, "expires": "2027-04-30"},
+            "csd": {"held": True}, "bbbee": {"held": False, "expires": "2027-03-31"}, "cidb": {"held": True, "expires": "2026-01-01"}}))
+        said = lambda day: [(p["key"], p["left"]) for p in m.tender_reminders(day + " 09:00")["papers"]]  # noqa: E731
+        self.assertEqual(said("2027-02-20"), [])
+        self.assertEqual(said("2027-03-01"), [("tax_clearance", 30)])
+        self.assertEqual(said("2027-03-02"), [])
+        self.assertEqual(said("2027-03-24"), [("tax_clearance", 7)])
+        self.assertEqual(said("2027-04-01"), [("tax_clearance", -1), ("coida", 29)])
+        self.assertEqual(said("2027-04-02"), [])
+
+    def test_nothing_at_night_and_only_for_the_owner(self):
+        self.assertEqual(self.closing("2027-01-07 03:00"), [])
+        self.assertEqual(len(self.closing("2027-01-07 07:00")), 1)
+        for who in (None, "", "clerk@example.test"):
+            STICK["user"] = who
+            self.assertEqual(m.tender_reminders("2027-01-07 09:00")["status"], "error")
+        FX.session.user = "Guest"
+        self.assertEqual(m.tender_reminders("2027-01-07 09:00")["status"], "error")
+
+    def test_the_card_says_when_the_listing_asks_a_grade_the_business_has_not_got(self):
+        held = lambda note: {"cidb": {"held": True, "note": note}}  # noqa: E731
+        asks = {"category": "Construction", "description": "Upgrade of the road. Bidders need a CIDB grading of 6CE or 5CE PE or higher; closes soon."}
+        line = lambda item, note: [g for g in m.compliance_gaps(item, held(note), "2026-12-01") if "It asks" in g]  # noqa: E731
+        self.assertEqual(line(asks, "3ce"), ["It asks for CIDB 6CE or 5CE, and yours is 3CE"])
+        self.assertEqual(line(asks, "7GB"), ["It asks for CIDB 6CE or 5CE, and yours is 7GB"])
+        for fine in ("5CE", "8 CE", "3GB and 6CE", "", "registered"):  # enough, another class beside it, or not readable
+            self.assertEqual(line(asks, fine), [], fine)
+        for words in ("Supply of 16 laptops, 8 GB each", "Grade 5 so that learners can read", "CIDB registration is needed"):
+            self.assertEqual(line({"description": words}, "1GB"), [], words)
+
+    def test_the_card_says_when_a_compulsory_briefing_is_over(self):
+        item = {"title": "x", "is_there_a_briefing_session": "Yes", "is_it_compulsory": "Yes", "briefing_date_and_time": "2026-12-04 10:00"}
+        over = lambda item, today: [g for g in m.compliance_gaps(item, {}, today) if "briefing" in g]  # noqa: E731
+        self.assertEqual(over(item, "2026-12-05"), ["Its compulsory briefing was on Fri 4 Dec"])
+        self.assertEqual(over(item, "2026-12-04"), [])
+        self.assertEqual(over(dict(item, is_it_compulsory="No"), "2026-12-05"), [])
+        self.assertEqual(over(dict(item, briefing_date_and_time="0001-01-01 00:00"), "2026-12-05"), [])  # the list's word for unknown
+
+    def test_the_papers_that_only_some_tenders_ask_for_are_kept_and_never_called_missing(self):
+        FX.session.user, STICK["user"] = self.OWNER, None
+        m.tender_compliance_set({"coida": {"held": True, "expires": "2027-04-30"}})
+        got = m.tender_compliance_get()
+        self.assertEqual((got["documents"]["coida"]["expires"], got["labels"]["coida"]), ("2027-04-30", "Letter of good standing (COIDA)"))
+        # An app from before them sends its four and takes nothing away.
+        m.tender_compliance_set({"csd": {"held": True}})
+        docs = m._compliance()
+        self.assertEqual((docs["coida"]["held"], docs["csd"]["held"]), (True, True))
+        m.tender_compliance_set({"coida": {"held": False}})
+        self.assertFalse(m._compliance()["coida"]["held"])
+        self.assertNotIn("COIDA", " ".join(m.compliance_gaps({"category": "Construction"}, m._compliance(), "2026-12-01")))
+
+    def test_who_wins_at_a_buyer_and_never_a_price(self):
+        got = m.tender_market("fibre")
+        self.assertEqual((got["known"], got["buyer"], got["own"]), (True, "Transnet SOC Ltd", {"handed_in": 0, "won": 0, "lost": 0}))
+        self.assertIn("once only", got["says"])
+        self.assertEqual({k for r in m.market._table()["buyers"].values() for k in r} - {"top"},
+                         {"buyer", "awards", "read", "winners", "once", "top_share"})
+        self.listed[0]["institution"] = "A buyer nobody knows"
+        self.assertFalse(m.tender_market("fibre")["known"])
+        FX.db.set_default("sticks_tender_results", json.dumps({"x": {"result": "won"}, "y": {"result": "lost"}, "z": {"result": "lost"}}))
+        self.assertEqual(m.tender_market("fibre")["own"], {"handed_in": 0, "won": 1, "lost": 2})
+        self.assertIn("no longer listed", m.tender_market("gone")["message"])
+        FX.session.user, STICK["user"] = "clerk@example.test", None
+        self.assertEqual(m.tender_market("fibre")["status"], "error")
+        FX.session.user = "Guest"
+        self.assertEqual(m.tender_market("fibre")["status"], "error")
+
+    def test_no_winner_with_a_persons_name_stands_in_the_table(self):
+        tops = [r["top"] for r in m.market._table()["buyers"].values() if "top" in r]
+        self.assertTrue(tops)
+        self.assertEqual([t for t in tops if not m.re.search(r"\b(consult|service|solution|construct|project|group|holding|trading|enterprise|"
+                                                             r"security|technolog|system|engineer|civil|attorney|ltd|limited|cc)", t, m.re.I)], [])
 
 
 class ComplianceUploadTest(unittest.TestCase):
