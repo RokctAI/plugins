@@ -1764,7 +1764,7 @@ _CMDS = [
                                                                   ("seconds", 0)], ("POST",)),
     ("api.sticks.tenders.briefings_heard", tender_briefings_heard, [("done", None)], ("POST",)),
     ("api.sticks.tenders.unplanned", tender_unplanned, [], ("GET", "POST")),
-    ("api.sticks.tenders.files", tender_files, [("slug", _R), ("kind", "tender")], ("GET", "POST")),
+    ("api.sticks.tenders.files", tender_files, [("slug", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.business", tender_business, [], ("GET", "POST")),
     ("api.sticks.tenders.paper", tender_paper, [("key", _R), ("slug", _R)], ("GET", "POST")),
     ("api.sticks.tenders.plan", tender_plan, [("slug", _R), ("tasks", _R), ("kind", "tender")], ("POST",)),

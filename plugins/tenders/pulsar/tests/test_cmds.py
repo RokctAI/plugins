@@ -102,7 +102,7 @@ class Tenders(unittest.TestCase):
             "plan", "open_project", "briefings", "my_briefings", "briefing_send", "briefing_words", "briefings_heard",
             "equity_get", "equity_set", "equity_check", "equity_shown", "equity_answer", "unplanned",
             "files", "business", "paper")})
-        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "briefings", "briefing_send", "briefing_words",
+        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "files", "briefings", "briefing_send", "briefing_words",
                   "briefings_heard", "equity_set", "equity_check", "equity_shown", "equity_answer"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
