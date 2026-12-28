@@ -102,7 +102,7 @@ class Tenders(unittest.TestCase):
             "plan", "open_project", "briefings", "my_briefings", "briefing_send", "briefing_words", "briefings_heard",
             "equity_get", "equity_set", "equity_check", "equity_shown", "equity_answer", "unplanned",
             "files", "business", "paper")})
-        for w in ("prefs_set", "result", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "briefings", "briefing_send", "briefing_words",
+        for w in ("prefs_set", "result", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "files", "briefings", "briefing_send", "briefing_words",
                   "briefings_heard", "equity_set", "equity_check", "equity_shown", "equity_answer"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
@@ -169,6 +169,38 @@ class Tenders(unittest.TestCase):
 
     def test_keywords(self):
         self.assertEqual([i["slug"] for i in m.matches(ITEMS, {"keywords": ["cleaning"]})], ["b"])
+
+    # Claude Duet, 2026-12-28: most titles are only a reference number, and what a tender is for stands in its
+    # description; on that day's list eight telecoms words found 1 tender in the titles. Shaped like real list rows.
+    WORDY = [
+        {"slug": "fibre", "title": "Tender Opportunity: GT/GDE/045/2026", "status": "ACTIVE", "province": "Gauteng",
+         "description": "Supply, Installation and Support of Enterprise Network Switching, Structured Cabling And Fibre"},
+        {"slug": "xray", "title": "Tender Opportunity: RT-281", "status": "ACTIVE", "province": "National",
+         "description": "Supply and delivery of radiographic materials and consumables to the state"},
+        {"slug": "course", "title": "Tender Opportunity: RFQ 12/2026", "status": "ACTIVE", "province": "Limpopo",
+         "description": "Executive Masterclasses for a period of 24 months", "about": "Training in a district office"},
+        {"slug": "radios", "title": "Tender Opportunity: B-55", "status": "ACTIVE", "province": "Limpopo",
+         "about": "Two-way radios for the traffic department"},
+    ]
+
+    def test_words_are_read_in_the_description_too(self):
+        self.assertEqual([i["slug"] for i in m.matches(self.WORDY, {"keywords": ["fibre"]})], ["fibre"])
+        self.assertEqual([i["slug"] for i in m.matches(self.WORDY, {"keywords": ["structured cabling"]})], ["fibre"])
+
+    def test_words_are_whole_words_with_a_plural(self):
+        got = lambda *w: [i["slug"] for i in m.matches(self.WORDY, {"keywords": list(w)})]
+        self.assertEqual(got("radio"), ["radios"])  # not "radiographic"
+        self.assertEqual(got("mast", "ict"), [])  # not "Masterclasses", not "district"
+        self.assertEqual(got("Masterclass"), ["course"])
+
+    def test_among_follows_the_same_word_rule(self):
+        m.tender_prefs_set(keywords=["radio"])
+        old, m._feed = m._feed, lambda kind: [dict(i, closing_date="2099-03-01") for i in self.WORDY]
+        try:
+            got = m.tender_matches(among=["radios", "xray"])
+        finally:
+            m._feed = old
+        self.assertEqual(([i["slug"] for i in got["fit"]], got["unfit"]), (["radios"], ["xray"]))
 
     def test_brief_has_deadline_and_compulsory_briefing(self):
         b = m.project_brief(ITEMS[0])
