@@ -6,5 +6,6 @@
  "api.sticks.tenders.equity_check": "business",
  "api.sticks.tenders.equity_set": "business",
  "api.sticks.tenders.equity_shown": "business",
+ "api.sticks.tenders.reminders": "business",
  "api.sticks.tenders.result": "business"
 }
