@@ -101,9 +101,9 @@ class Tenders(unittest.TestCase):
             "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted", "result",
             "plan", "open_project", "briefings", "my_briefings", "briefing_send", "briefing_words", "briefings_heard",
             "equity_get", "equity_set", "equity_check", "equity_shown", "equity_answer", "unplanned",
-            "files", "business", "paper", "reminders", "market")})
+            "files", "business", "paper", "reminders", "market", "keep", "kept")})
         for w in ("prefs_set", "result", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "files", "briefings", "reminders", "briefing_send", "briefing_words",
-                  "briefings_heard", "equity_set", "equity_check", "equity_shown", "equity_answer"):
+                  "briefings_heard", "keep", "equity_set", "equity_check", "equity_shown", "equity_answer"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
         named = {p for p, k in REGISTERED if k.get("spaces")}  # answer at the platform address, for a picked business
@@ -1113,6 +1113,89 @@ class BriefingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeptTest(BriefingTest):
+    """An opportunity that a person shares is kept as their own task (Ray 2026-12-28: "I see lots of opportunities that I
+    miss"). The fake records are BriefingTest's; its tests run there only."""
+
+    FOUNDRY = {"title": "SIA Startup Foundry", "funder": "SIA", "closes": "2027-01-22", "link": "https://foundry.example/apply?utm_source=li&call=3",
+               "amount": "R2 million", "fits": ["Supacharge"], "note": "For companies under five years old."}
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(FX.__dict__.pop, "wall_now", None)
+        FX.wall_now = lambda: m._dt.datetime(2026, 12, 28, 13)
+
+    def test_it_becomes_the_persons_own_task_with_the_date_and_a_reminder(self):
+        out = m.tender_keep(**self.FOUNDRY)
+        self.assertEqual((out["status"], out["closes"], out["remind_at"]), ("kept", "2027-01-22", "2027-01-15 09:00"))
+        (task,) = self.mine()
+        self.assertEqual((task["owner"], task["status"], task["subject"]), (self.OWNER, "Open", "Apply by Fri 22 Jan: SIA Startup Foundry"))
+        self.assertTrue(task["client_id"].startswith("kept-"))
+        self.assertEqual((task["exp_end_date"], task["remind_at"]), ("2027-01-22 23:59:00", "2027-01-15 09:00:00"))
+        for said in ("From SIA.", "R2 million", "Fits Supacharge.", "https://foundry.example/apply?call=3"):
+            self.assertIn(said, task["description"])
+        self.assertNotIn("utm_", task["description"])
+        self.assertEqual([k["title"] for k in m.tender_kept()["kept"]], ["SIA Startup Foundry"])
+
+    def test_the_same_one_twice_is_kept_once(self):
+        m.tender_keep(**self.FOUNDRY)
+        for again in ({"title": "Startup Foundry 2027", "link": "http://www.foundry.example/apply/?call=3"}, {"title": "SIA startup  foundry!"},
+                      {"title": "SIA Startup Foundry", "funder": "sia", "link": "https://other.example/news"}):
+            self.assertEqual(m.tender_keep(**again)["status"], "already", again)
+        self.assertEqual(m.tender_keep("SIA Startup Foundry", funder="Another maker")["status"], "kept")
+        self.assertEqual(len(self.mine()), 2)
+
+    def test_a_closing_date_found_later_is_filled_in(self):
+        out = m.tender_keep("Green Fund", funder="DBSA")
+        self.assertEqual((out["status"], out["remind_at"]), ("kept", "2026-12-31 09:00"))
+        self.assertEqual(self.mine()[0]["subject"], "Find the closing date: Green Fund")
+        self.assertIn("doesn't fit any", self.mine()[0]["description"])
+        out = m.tender_keep("Green Fund", closes="2027-01-02", fits="Polaris")
+        self.assertEqual((out["status"], out["remind_at"]), ("updated", "2026-12-31 09:00"))
+        (task,) = self.mine()
+        self.assertEqual(task["subject"], "Apply by Sat 2 Jan: Green Fund")
+        self.assertIn("From DBSA. Fits Polaris.", task["description"])
+
+    def test_one_that_is_done_deleted_or_closed(self):
+        m.tender_keep(**self.FOUNDRY)
+        name = next(iter(self.rows["Task"]))
+        self.rows["Task"][name]["status"] = "Completed"
+        self.assertEqual(m.tender_keep(**self.FOUNDRY)["state"], "done")
+        self.assertEqual(m.tender_kept()["kept"], [])
+        del self.rows["Task"][name]
+        self.assertEqual(m.tender_keep(**self.FOUNDRY)["status"], "kept")  # deleted, then shared again
+        self.assertEqual(len(m.tender_kept()["kept"]), 1)
+        self.assertEqual(m.tender_keep("Late", closes="2026-12-27")["status"], "closed")
+        self.assertEqual(m.tender_keep("Today", closes="2026-12-28")["remind_at"], "")
+        self.assertEqual(m.tender_keep("When", closes="next week")["status"], "error")
+        self.assertEqual(m.tender_keep("  ")["status"], "error")
+
+    def test_everybody_has_their_own_and_only_what_a_person_asked_for_is_kept(self):
+        m.tender_keep(**self.FOUNDRY)
+        STICK["user"] = "colleague@example.test"
+        self.assertEqual(m.tender_kept()["kept"], [])
+        self.assertEqual(m.tender_keep(**self.FOUNDRY)["status"], "kept")
+        self.assertEqual(sorted(t["owner"] for t in self.mine()), ["colleague@example.test", self.OWNER])
+        for nobody in (None, "", "left@example.test"):  # a person's own call, a Stick nobody signed for, somebody who left
+            STICK["user"] = nobody
+            self.assertEqual(m.tender_keep("Another")["status"], "error")
+            self.assertEqual(m.tender_kept()["status"], "error")
+        STICK["user"], FX.session.user = self.OWNER, "Guest"
+        self.assertEqual(m.tender_keep("Another")["status"], "error")
+        self.assertEqual(len(self.mine()), 2)
+
+    def test_what_is_no_web_address_and_long_words_stay_out(self):
+        m.tender_keep("A" * 400, link="javascript:alert(1)", note="x\n" * 900)
+        (task,) = self.mine()
+        self.assertLessEqual(len(task["subject"]), 140)
+        self.assertNotIn("javascript", task["description"])
+        self.assertLess(len(task["description"]), 500)
+
+
+for _name in [n for n in vars(BriefingTest) if n.startswith("test_")]:
+    setattr(KeptTest, _name, None)
 
 
 class AboutTest(unittest.TestCase):
