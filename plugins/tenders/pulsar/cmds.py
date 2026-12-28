@@ -84,6 +84,26 @@ def _clean_list(value):
     return sorted({str(v).strip() for v in (value or []) if str(v).strip()})
 
 
+_PICKS = ("categories", "provinces", "keywords")
+
+
+def _picks_of(prefs):
+    """The picks without the off switch; None when nothing is picked. Every group empty is nothing picked, unless the
+    person chose everything (Ray 2026-12-28: "I picked province then removed so they now coming unrestricted"): the
+    whole country comes only when somebody chooses it. An off switch alone saves no picks."""
+    if not isinstance(prefs, dict) or not any(k in prefs for k in _PICKS):
+        return None
+    picks = {k: v for k, v in prefs.items() if k != "off"}
+    if not any(picks.get(k) for k in _PICKS) and picks.get("everything") is not True:
+        return None
+    return picks
+
+
+def _off(prefs):
+    """Ray 2026-12-28 (coordinator): an owner turns tenders, or grants, off for one business; the picks are kept."""
+    return isinstance(prefs, dict) and prefs.get("off") is True
+
+
 def _get_json(key, empty):
     raw = fx.db.get_default(key)
     try:
@@ -590,30 +610,41 @@ def tender_prefs_get(kind="tender", space=None):
     kind = _kind(kind)
     with contextlib.ExitStack() as stack:
         key = _enter_space(stack, space)
-        prefs = _get_json("sticks_%s_prefs" % kind, {})
+        stored = _get_json("sticks_%s_prefs" % kind, {})
     try:
         offered = choices([i for i in _feed(kind) if not (kind == "grant" and is_article(i))])
     except Exception:
         offered = {"categories": [], "provinces": []}
-    out = {"kind": kind, "prefs": prefs, "choices": offered}
+    out = {"kind": kind, "prefs": _picks_of(stored) or {}, "choices": offered, "off": _off(stored)}
     return dict(out, space=key) if key else out
 
 
 @_tender_friendly
-def tender_prefs_set(kind="tender", categories=None, provinces=None, keywords=None, space=None):
-    """Only the person sets preferences, on their screen; a Stick may not."""
+def tender_prefs_set(kind="tender", categories=None, provinces=None, keywords=None, space=None, off=None,
+                     everything=None):
+    """Only the person sets preferences, on their screen; a Stick may not. off alone switches the kind off or on for
+    the business and keeps the picks; picks alone keep the switch as it is. With every group empty nothing comes,
+    unless everything is chosen; a pick in any group drops everything."""
     user = _signed_in()
     if _stick_requester(user) is not None:
         raise TenderError("Only you can change what to look for.")
     kind = _kind(kind)
-    prefs = {"categories": _clean_list(categories), "provinces": _clean_list(provinces),
-             "keywords": _clean_list(keywords)}
+    only_switch = off is not None and categories is None and provinces is None and keywords is None
     with contextlib.ExitStack() as stack:
         key = _enter_space(stack, space, write=True)
-        if kind == "tender" and any(prefs.values()) and not _tenders_for_us():
-            raise TenderError(ONLY_HERE)
-        fx.db.set_default("sticks_%s_prefs" % kind, json.dumps(prefs))
-    out = {"status": "saved", "kind": kind, "prefs": prefs}
+        stored = _get_json("sticks_%s_prefs" % kind, {})
+        if only_switch:
+            prefs = dict(_picks_of(stored) or {})
+        else:
+            prefs = {"categories": _clean_list(categories), "provinces": _clean_list(provinces),
+                     "keywords": _clean_list(keywords)}
+            if kind == "tender" and any(prefs.values()) and not _tenders_for_us():
+                raise TenderError(ONLY_HERE)
+            if not any(prefs.values()) and str(everything).strip().lower() in ("1", "true", "yes", "on"):
+                prefs["everything"] = True
+        now_off = _off(stored) if off is None else str(off).strip().lower() in ("1", "true", "yes", "on")
+        fx.db.set_default("sticks_%s_prefs" % kind, json.dumps(dict(prefs, off=True) if now_off else prefs))
+    out = {"status": "saved", "kind": kind, "prefs": _picks_of(prefs) or {}, "off": now_off}
     return dict(out, space=key) if key else out
 
 
@@ -675,6 +706,7 @@ def _fit_among(kind, prefs, slugs):
     no picks saved nothing fits, as nothing is raised then. Without tenders here (ONLY_HERE) neither list is given."""
     if kind == "tender" and not _tenders_for_us():
         return {"kind": kind, "message": ONLY_HERE}
+    prefs = None if _off(prefs) else _picks_of(prefs)
     wanted = set(slugs)
     answered = _get_json("sticks_%s_answers" % kind, {})
     numbers = set(_get_json("sticks_%s_declined_numbers" % kind, []))
@@ -705,7 +737,10 @@ def tender_matches(kind="tender", among=None):
             _tidy_grant_projects()
         except Exception:  # tidying never stops the look
             fx.log_error("grant project tidy", fx.get_traceback())
-    prefs = _get_json("sticks_%s_prefs" % kind, None)
+    stored = _get_json("sticks_%s_prefs" % kind, None)
+    if _off(stored):
+        return {"kind": kind, "matches": [], "off": True, "message": "Turned off for this business."}
+    prefs = _picks_of(stored)
     if prefs is None:
         return {"kind": kind, "matches": [], "message": "Choose what to look for first."}
     if kind == "tender" and not _tenders_for_us():
@@ -1566,7 +1601,8 @@ def equity_answer(slug, answer):
 _CMDS = [
     ("api.sticks.tenders.prefs_get", tender_prefs_get, [("kind", "tender"), ("space", None)], None),
     ("api.sticks.tenders.prefs_set", tender_prefs_set, [("kind", "tender"), ("categories", None), ("provinces", None),
-                                                        ("keywords", None), ("space", None)], ("POST",)),
+                                                        ("keywords", None), ("space", None), ("off", None),
+                                                        ("everything", None)], ("POST",)),
     ("api.sticks.tenders.matches", tender_matches, [("kind", "tender"), ("among", None)], None),
     ("api.sticks.tenders.compliance_get", tender_compliance_get, [("space", None)], None),
     ("api.sticks.tenders.compliance_set", tender_compliance_set, [("documents", _R), ("space", None)], ("POST",)),

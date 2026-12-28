@@ -278,6 +278,55 @@ class Tenders(unittest.TestCase):
         self.assertEqual(got["unfit"], ["clean"])
         self.assertNotIn("matches", got)
 
+    # Ray 2026-12-28: "I picked province then removed so they now coming unrestricted". Every group empty is nothing
+    # picked; the whole country only when somebody chooses it.
+    def test_every_group_empty_is_nothing_picked(self):
+        m.tender_prefs_set(provinces=["Limpopo"])
+        got = m.tender_prefs_set(provinces=[])
+        self.assertEqual((got["prefs"], got["off"]), ({}, False))
+        self.assertEqual(m.tender_matches()["message"], "Choose what to look for first.")
+        self.assertEqual(m.tender_prefs_get()["prefs"], {})  # the app shows "Choose", as for nothing saved
+
+    def test_picks_saved_empty_before_the_rule_bring_nothing(self):
+        FX.db.defaults["sticks_tender_prefs"] = json.dumps({"categories": [], "provinces": [], "keywords": []})
+        self.assertEqual(m.tender_matches()["matches"], [])
+        self.assertEqual(self._among(["hall"])["unfit"], ["hall"])
+
+    def test_everything_only_when_chosen_and_a_pick_drops_it(self):
+        got = m.tender_prefs_set(everything=True)
+        self.assertEqual(got["prefs"], {"categories": [], "provinces": [], "keywords": [], "everything": True})
+        self.assertEqual({i["slug"] for i in m.tender_matches()["matches"]}, {"a", "b", "c"})
+        got = m.tender_prefs_set(categories=["Construction"], everything=True)
+        self.assertNotIn("everything", got["prefs"])
+
+    def test_off_keeps_the_picks_and_stops_every_card(self):
+        m.tender_prefs_set(categories=["Construction"])
+        got = m.tender_prefs_set(off=True)
+        self.assertEqual((got["off"], got["prefs"]["categories"]), (True, ["Construction"]))
+        self.assertEqual(m.tender_matches()["matches"], [])
+        self.assertEqual(self._among(["hall", "clean"]), {"kind": "tender", "fit": [], "unfit": ["hall", "clean"]})
+        # Picks saved while off stay off; on again brings the picks back.
+        m.tender_prefs_set(categories=["Construction", "Services: General"])
+        self.assertTrue(m.tender_prefs_get()["off"])
+        got = m.tender_prefs_set(off=False)
+        self.assertEqual((got["off"], got["prefs"]["categories"]), (False, ["Construction", "Services: General"]))
+        self.assertEqual([i["slug"] for i in self._among(["hall", "clean"])["fit"]], ["hall", "clean"])
+
+    def test_off_is_per_business_and_kind(self):
+        for v in SPACES.values():
+            v.clear()
+        m.tender_prefs_set(categories=["Construction"], space="other")
+        m.tender_prefs_set(categories=["Construction"])
+        m.tender_prefs_set(off=True, space="other")
+        self.assertTrue(m.tender_prefs_get(space="other")["off"])
+        self.assertFalse(m.tender_prefs_get()["off"])
+        self.assertFalse(m.tender_prefs_get("grant")["off"])
+        self.assertTrue(m.tender_matches()["matches"])
+
+    def test_a_stick_cannot_switch_it_off(self):
+        STICK["user"] = "stick-1"
+        self.assertEqual(m.tender_prefs_set(off=True)["status"], "error")
+
     def test_among_widened_picks_fit_again(self):
         m.tender_prefs_set(categories=["Construction"])
         self.assertEqual(self._among(["clean"])["unfit"], ["clean"])
@@ -412,7 +461,7 @@ class Tenders(unittest.TestCase):
         m._feed, m._company = (lambda kind: feed), (lambda: "Ours")
         FX.db.get_value = lambda doctype, name, field: country if (doctype, name, field) == ("Company", "Ours", "country") else None
         try:
-            m.tender_prefs_set(kind="grant")
+            m.tender_prefs_set(kind="grant", everything=True)  # the whole list, chosen
             return m.tender_matches("grant")["matches"], m.tender_prefs_get("grant")["choices"]["categories"]
         finally:
             m._feed, m._company, FX.db.get_value = old
