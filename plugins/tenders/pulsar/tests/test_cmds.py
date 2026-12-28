@@ -1268,6 +1268,14 @@ class PackTest(unittest.TestCase):
         for user, asked in (("worker@example.test", None), ("customer@example.test", None), ("Guest", None), ("stick", "owner@example.test")):
             FX.session.user, STICK["user"] = user, asked
             self.assertEqual(m.tender_result("wire", "won")["status"], "error", (user, asked))
+        # The owner's tap on "Did you win this tender?": the engine sends it for the owner, and for nobody else.
+        for asked in ("worker@example.test", "manager@example.test", ""):
+            STICK["user"] = asked
+            self.assertEqual(m.tender_result("wire", "won", tapped=1)["status"], "error", asked)
+        STICK["user"] = "owner@example.test"
+        self.assertEqual(m.tender_result("wire", "won", tapped=1)["status"], "saved")
+        m.tender_result("wire", tapped=1)
+        FX.db.defaults.pop("sticks_tender_results")
         FX.session.user, STICK["user"] = "owner@example.test", None
         self.assertEqual(m.tender_result("wire", "won", space="locked")["message"], "You do not manage that space.")
         self.assertEqual(m.tender_result("wire", "won", space="other")["status"], "error")  # another business never accepted it

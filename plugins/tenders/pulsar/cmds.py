@@ -1298,13 +1298,17 @@ RESULTS = ("won", "lost", "withdrawn")
 
 
 @_tender_friendly
-def tender_result(slug, result="", kind="tender", value=None, note="", space=None):
+def tender_result(slug, result="", kind="tender", value=None, note="", space=None, tapped=None):
     """What became of a bid (Ray 2026-12-28, on what a bid could do before): won, lost or withdrawn, with the amount it
     was won for and a line of the person's own. "" takes it back. Only a person who runs the business says so: a Stick
-    can't, whatever a mail or a page tells it. A bid that was won or lost did go in, so it counts as handed in too."""
+    can't, whatever a mail or a page tells it. ``tapped`` is the engine's own code after the owner's tap on "Did you win
+    this tender?" (sticks-server project-offers.ts), as the chief of staff and signed for that owner. A bid that was won or lost did go in, so it counts as handed in too."""
     user = _signed_in()
-    if _stick_requester(user) is not None:
-        raise TenderError("Only a person can say how a bid ended.")
+    asked = _stick_requester(user)
+    if asked is not None:
+        stick_access, users = _people()
+        if not (_yes(tapped) and asked and stick_access.is_owner(users, asked)):
+            raise TenderError("Only a person can say how a bid ended.")
     kind = _kind(kind)
     result = str(result or "").strip().lower()
     if result and result not in RESULTS:
@@ -1328,6 +1332,10 @@ def tender_result(slug, result="", kind="tender", value=None, note="", space=Non
                 fx.db.set_default("sticks_%s_submissions" % kind, json.dumps(sent))
         fx.db.set_default("sticks_%s_results" % kind, json.dumps(kept))
     return {"status": "saved", "result": kept.get(slug)}
+
+
+def _yes(value):
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _amount(value):
@@ -1807,7 +1815,7 @@ _CMDS = [
     ("api.sticks.tenders.submitted", tender_submitted, [("slug", _R), ("reference", ""), ("kind", "tender"),
                                                         ("how", "portal")], ("POST",)),
     ("api.sticks.tenders.result", tender_result, [("slug", _R), ("result", ""), ("kind", "tender"), ("value", None),
-                                                  ("note", ""), ("space", None)], ("POST",)),
+                                                  ("note", ""), ("space", None), ("tapped", None)], ("POST",)),
     ("api.sticks.tenders.open_project", tender_open_project, [("slug", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.briefings", tender_briefings, [("now", None)], ("POST",)),
     ("api.sticks.tenders.my_briefings", tender_my_briefings, [], None),
