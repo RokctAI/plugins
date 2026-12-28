@@ -28,6 +28,7 @@ Status: `idea` · `in progress` · `done`
 | QuickBooks Online | Accounting | Intuit oauth2 | all | in progress |
 | Google Drive | Search, read, create files and folders | Google oauth2 (full Drive scope) | all | in progress |
 | Slack | Post and read channels | Slack oauth2 bot | team, ultra | in progress |
+| LinkedIn | Posts on the person's own profile, each after their yes | LinkedIn oauth2 (w_member_social), 60 days, no refresh; company pages need LinkedIn's approval | all | in progress |
 
 ## Suggested next (business first, life second)
 
