@@ -69,6 +69,7 @@ def _beside(name):
 
 equity = _beside("equity")
 places = _beside("places")
+market = _beside("market")
 
 
 def _kind(kind):
@@ -361,6 +362,17 @@ COMPLIANCE_DOCS = (
     ("bbbee", "B-BBEE certificate or affidavit"),
     ("cidb", "CIDB grading"),
 )
+# What only some tenders ask for (Ray 2026-12-28: "Verify we didn't lose anything"; the older tender app kept these too).
+# Kept, handed out for a pack and watched like the others, but never named as missing: a tender that asks for one says so
+# in its own documents, and the bid pack's checklist holds it against these.
+EXTRA_DOCS = (
+    ("coida", "Letter of good standing (COIDA)"),
+    ("cipc", "CIPC registration papers"),
+    ("rates", "Municipal account"),
+    ("financials", "Financial statements"),
+    ("bank_letter", "Letter from the bank"),
+)
+ALL_DOCS = COMPLIANCE_DOCS + EXTRA_DOCS
 
 
 def _clean_compliance(raw):
@@ -369,7 +381,7 @@ def _clean_compliance(raw):
     if isinstance(raw, str):
         raw = json.loads(raw or "{}")
     out = {}
-    for key, _label in COMPLIANCE_DOCS:
+    for key, _label in ALL_DOCS:
         v = (raw if isinstance(raw, dict) else {}).get(key)
         v = v if isinstance(v, dict) else {}
         exp = str(v.get("expires") or "")[:10]
@@ -549,7 +561,33 @@ def compliance_gaps(item, profile, today, kind="tender"):
             gaps.append("%s expired on %s" % (label, d["expires"]))
         elif d.get("expires") and deadline and d["expires"] < deadline:
             gaps.append("%s expires on %s, before the closing date" % (label, d["expires"]))
-    return gaps
+    return gaps + not_for_us(item, profile, today)
+
+
+# The classes of work of the Construction Industry Development Board, as they stand behind a grade ("7GB", "3CE PE").
+_GRADE = re.compile(r"\b([1-9])\s*(CE|GB|ME|EP|EB|SB|SC|SD|SE|SF|SG|SH|SI|SJ|SK|SL|SM|SN|SO|SQ)\b")  # capitals: "grade 5 so"
+
+
+def _grades(text):
+    return [(int(n), c) for n, c in _GRADE.findall(str(text or ""))]
+
+
+def not_for_us(item, profile, today):
+    """What the listing's own words ask and the business hasn't got, for the card's "Missing" line (the older tender app
+    held a find against the business before anybody spent time on it; Ray 2026-12-28). Only what stands there:
+    - a CIDB grade, against the grade the owner wrote beside "CIDB grading". A list of grades is met by any of them;
+    - a compulsory briefing that is over."""
+    out = []
+    lines = re.split(r"[\n.;]", " . ".join(str(item.get(k) or "") for k in ("title", "description", "about")))
+    asked = [g for line in lines if re.search(r"\bcidb\b|\bgrad(?:e|ing)\b", line, re.I) for g in _grades(line)]
+    held = _grades(str(((profile or {}).get("cidb") or {}).get("note") or "").upper())
+    if asked and held and not any(have >= want and work == kind for have, work in held for want, kind in asked):
+        names = " or ".join(dict.fromkeys("%d%s" % g for g in asked[:4]))
+        out.append("It asks for CIDB %s, and yours is %s" % (names, " and ".join("%d%s" % g for g in held)))
+    b = briefing_of(item)
+    if b and b["must"] and "2000" < str(b.get("when") or "")[:10] < str(today)[:10]:  # the list writes year 1 for "unknown"
+        out.append("Its compulsory briefing was on %s" % _day_words(_moment(b["when"]), timed=False))
+    return out
 
 
 def _compliance():
@@ -832,7 +870,7 @@ def tender_compliance_get(space=None):
     _signed_in()
     with contextlib.ExitStack() as stack:
         key = _enter_space(stack, space)
-        out = {"documents": _compliance(), "labels": dict(COMPLIANCE_DOCS)}
+        out = {"documents": _compliance(), "labels": dict(ALL_DOCS)}
     return dict(out, space=key) if key else out
 
 
@@ -850,8 +888,12 @@ def tender_compliance_set(documents=None, space=None):
 
 
 def _save_compliance(documents):
-    docs = _clean_compliance(documents)
+    sent = json.loads(documents or "{}") if isinstance(documents, str) else documents
+    docs = _clean_compliance(sent)
     old = _compliance()
+    for key, _label in EXTRA_DOCS:  # an app from before these sends the first four only: the others stay as they are
+        if not (isinstance(sent, dict) and key in sent):
+            docs[key] = dict(old[key])
     for key, d in docs.items():  # the app sends the file name; the stored file id stays with it
         prev = old.get(key) or {}
         same = d["file"] and d["file"] == prev.get("file")
@@ -1142,6 +1184,110 @@ def tender_briefings(now=None):
             fx.db.set_default("sticks_tender_briefings", json.dumps(kept))
             out.append(dict({k: kept[slug][k] for k in ("title", "when", "where", "link", "online", "must")}, slug=slug, state=state))
     return {"briefings": out}
+
+
+# -- reminders ----------------------------------------------------------------------------------------------------
+# The older tender app watched the clock of a bid and the days of the papers; Sticks had lost both (Ray 2026-12-28:
+# "Verify we didn't lose anything"). Pulsar says what there is to say, each thing once; the Sticks engine asks every hour
+# and the chief of staff says it in its chat as a plain line, with no model turn.
+CLOSING_STEPS = (1, 3, 7)  # days before closing, the nearest first
+PAPER_STEPS = (0, 7, 30)   # days before a paper runs out; 0 is out of date
+PAPER_LATE = 60            # one that ran out longer ago is only shown on its screen
+SAY_FROM, SAY_UNTIL = 7, 19
+MAX_NAMED = 3
+
+
+def _step(left, steps):
+    return next((n for n in steps if left <= n), None)
+
+
+def _closing_soon(kind, today, told):
+    answers = _get_json("sticks_%s_answers" % kind, {})
+    projects = _get_json("sticks_%s_projects" % kind, {})
+    over = set(_get_json("sticks_%s_submissions" % kind, {})) | set(_get_json("sticks_%s_results" % kind, {}))
+    profile, out = _compliance(), []
+    for slug, project in projects.items():
+        if not project or slug in over or answers.get(slug) != "accept":
+            continue
+        row = fx.db.get_value("Project", project, ["project_name", "status", "expected_end_date"], as_dict=True) or {}
+        closes = str(row.get("expected_end_date") or "")[:10]
+        if row.get("status") not in (None, "", "Open") or not _iso(closes):
+            continue
+        left = (_dt.date.fromisoformat(closes) - _dt.date.fromisoformat(today)).days
+        step = _step(left, CLOSING_STEPS)
+        mark = "%s:%s:%s" % (slug, closes, step)
+        if left < 0 or step is None or mark in told:
+            continue
+        told.append(mark)
+        tasks = fx.get_all("Task", filters={"project": project}, fields=["subject", "status"])
+        still = [str(t.get("subject") or "") for t in tasks if t.get("status") not in OVER]
+        papers = [g for g in compliance_gaps({"closing_date": closes}, profile, today, kind) if " on file" not in g]
+        # Nothing left to do and not recorded as handed in: worth a word on the last day only.
+        if still or papers or left <= CLOSING_STEPS[0]:
+            out.append({"slug": slug, "kind": kind, "title": _clip(str(row.get("project_name") or slug), 80), "closes": closes,
+                        "left": left, "open": still[:MAX_NAMED], "more": max(0, len(still) - MAX_NAMED), "papers": papers[:MAX_NAMED]})
+    return out
+
+
+def _running_out(today, told):
+    docs, out = _compliance(), []
+    for key, label in ALL_DOCS:
+        d = docs[key]
+        if not d["held"] or not d["expires"]:
+            continue
+        left = (_dt.date.fromisoformat(d["expires"]) - _dt.date.fromisoformat(today)).days
+        step = _step(left, PAPER_STEPS)
+        mark = "paper:%s:%s:%s" % (key, d["expires"], step)
+        if step is None or left < -PAPER_LATE or mark in told:
+            continue
+        told.append(mark)
+        out.append({"key": key, "label": label, "expires": d["expires"], "left": left})
+    return out
+
+
+@_tender_friendly
+def tender_reminders(now=None):
+    """What the owner has to hear: accepted tenders and grants that close in a week, in three days or tomorrow with work
+    still open (or, on the last day, never recorded as handed in), and papers that run out in a month, in a week or have
+    run out. Each once. Only the engine's own code asks, as the chief of staff and signed for the owner, like the
+    briefings; ``now`` is the business's own time, and nothing is said at night."""
+    asked = _stick_requester(_signed_in())
+    if not asked:
+        raise TenderError("Only the owner of a bid is reminded of it.")
+    stick_access, users = _people()
+    if not stick_access.is_owner(users, asked):
+        raise TenderError("Only the owner of a bid is reminded of it.")
+    at = _moment(now) or fx.now_datetime()
+    if not SAY_FROM <= at.hour < SAY_UNTIL:
+        return {"closing": [], "papers": []}
+    today = at.date().isoformat()
+    told = _get_json("sticks_tender_reminded", [])
+    before = len(told)
+    closing = [c for kind in KINDS for c in _closing_soon(kind, today, told)] if fx.db.exists("DocType", "Project") else []
+    papers = _running_out(today, told)
+    if len(told) != before:
+        fx.db.set_default("sticks_tender_reminded", json.dumps(told[-400:]))
+    return {"closing": sorted(closing, key=lambda c: c["left"]), "papers": papers}
+
+
+# -- what the published awards say ------------------------------------------------------------------------------------
+@_tender_friendly
+def tender_market(slug, kind="tender"):
+    """Who wins at this buyer, from the awards the state has published (market.py), and how this business's own bids
+    ended. For a Stick that weighs a bid: public facts and the business's own, never a price or a chance of winning.
+    Any tender on today's list, or one that was accepted."""
+    _runs_the_business(_signed_in())
+    if _kind(kind) != "tender":
+        raise TenderError("Only tenders have published awards.")
+    item = next((i for i in _feed("tender") if i.get("slug") == slug), None)
+    if item is None:
+        kept = (_get_json("sticks_tender_files", {}).get(slug) or {}).get("facts")
+        if not kept:
+            raise TenderError("That tender is no longer listed.")
+        item = {"institution": kept.get("buyer")}
+    results = [r.get("result") for r in _get_json("sticks_tender_results", {}).values()]
+    own = {"handed_in": len(_get_json("sticks_tender_submissions", {})), "won": results.count("won"), "lost": results.count("lost")}
+    return dict(market.about(item), own=own)
 
 
 # -- what was said at a briefing ----------------------------------------------------------------------------------
@@ -1595,7 +1741,7 @@ def tender_business():
     said = {key: {"label": label, "held": papers[key]["held"], "expires": papers[key]["expires"], "note": papers[key]["note"],
                   "file": papers[key]["file"] if papers[key]["file_id"] else "",
                   "expired": bool(papers[key]["expires"] and papers[key]["expires"] < today)}
-            for key, label in COMPLIANCE_DOCS}
+            for key, label in ALL_DOCS if key in dict(COMPLIANCE_DOCS) or papers[key]["held"]}
     return {"facts": {k: v for k, v in facts.items() if v}, "papers": said}
 
 
@@ -1644,7 +1790,7 @@ def tender_compliance_upload(key, name, content, space=None):
     user = _signed_in()
     if _stick_requester(user) is not None:
         raise TenderError("Only you can change your documents.")
-    if key not in dict(COMPLIANCE_DOCS):
+    if key not in dict(ALL_DOCS):
         raise TenderError("Pick one of the listed documents.")
     name = os.path.basename(str(name or "")).strip()[:120]
     if not name or name.rsplit(".", 1)[-1].lower() not in UPLOAD_TYPES:
@@ -1831,6 +1977,8 @@ _CMDS = [
                                                   ("note", ""), ("space", None), ("tapped", None)], ("POST",)),
     ("api.sticks.tenders.open_project", tender_open_project, [("slug", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.briefings", tender_briefings, [("now", None)], ("POST",)),
+    ("api.sticks.tenders.reminders", tender_reminders, [("now", None)], ("POST",)),
+    ("api.sticks.tenders.market", tender_market, [("slug", _R), ("kind", "tender")], None),
     ("api.sticks.tenders.my_briefings", tender_my_briefings, [], None),
     ("api.sticks.tenders.briefing_send", tender_briefing_send, [("slug", _R), ("user", _R)], ("POST",)),
     ("api.sticks.tenders.briefing_words", tender_briefing_words, [("slug", _R), ("words", _R), ("recording", _R),
