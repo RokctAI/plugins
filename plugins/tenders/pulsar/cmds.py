@@ -1087,6 +1087,138 @@ def tender_briefings(now=None):
     return {"briefings": out}
 
 
+# -- an opportunity the owner found and shared --------------------------------------------------------------------
+# Ray 2026-12-28: "I see lots of opportunities that I miss" and "to have it is to save post or screenshot which il have
+# to remember". He shares a post or a screenshot with a Stick; the Stick reads it, looks for the call on its maker's own
+# site and keeps it here. It becomes one of the owner's own tasks, with the closing date and a reminder, so it stands in
+# the list they already have and rings on their phone. What a post says is somebody else's words: it is kept as text and
+# nothing in it is acted on.
+
+KEPT = "sticks_kept_opportunities"
+KEPT_ID = "kept-"  # how its client_id starts; productivity sends these at every pull while open
+MAX_KEPT = 500
+KEPT_REMIND_DAYS = (7, 2, 1)  # days before the closing date, at 09:00; the first that is still ahead
+NO_DATE_REMIND_DAYS = 3
+
+
+def _line(value, most):
+    return _clip(re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f]", " ", str(value or ""))).strip(), most)
+
+
+def _kept_link(value):
+    """A web address as text, without what only follows a reader around; "" for anything else."""
+    link = str(value or "").strip()
+    if not re.match(r"^https?://[^\s<>\"]{3,480}$", link):
+        return ""
+    base, _sep, query = link.split("#")[0].partition("?")
+    kept = [q for q in query.split("&") if q and not re.match(r"(?:utm_\w+|trk|trackingId|refId|lipi|fbclid|gclid|rcm)(?:=|$)", q, re.I)]
+    return base + ("?" + "&".join(kept) if kept else "")
+
+
+def _same(row, link, title, funder):
+    """Whether this is the opportunity in row: the same page, or the same name from the same maker (or no maker named)."""
+    def bare(text):
+        return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
+
+    def page(address):
+        return re.sub(r"^https?://(?:www\.)?|/(?=\?|$)", "", address or "").lower()
+    if link and page(link) == page(row.get("link")):
+        return True
+    one, other = bare(funder), bare(row.get("funder"))
+    return bare(title) == bare(row.get("title")) and (not one or not other or one == other)
+
+
+def _kept_reminder(closes, now):
+    day = _moment(closes)
+    if day is None:
+        return _dt.datetime.combine(now.date() + _dt.timedelta(days=NO_DATE_REMIND_DAYS), _dt.time(9))
+    ahead = (_dt.datetime.combine(day.date() - _dt.timedelta(days=d), _dt.time(9)) for d in KEPT_REMIND_DAYS)
+    return next((at for at in ahead if at > now), None)
+
+
+def _kept_task(row, now):
+    """The fields of the owner's task: the date and the name in the title, the rest in one step and the notes."""
+    day = _moment(row["closes"])
+    subject = "Apply by %s: %s" % (_day_words(day, False), row["title"]) if day else "Find the closing date: %s" % row["title"]
+    notes = [x for x in (
+        "From %s." % row["funder"] if row["funder"] else "",
+        "Offers %s." % row["amount"] if row["amount"] else "",
+        "Fits %s." % ", ".join(row["fits"]) if row["fits"] else "It doesn't fit any of your businesses as it stands.",
+        row["note"],
+        "More at %s" % row["link"] if row["link"] else "I found no page of theirs for it.") if x]
+    remind = _kept_reminder(row["closes"], now)
+    step = "Decide whether to apply" if day else "Look up when it closes"
+    return {"subject": subject[:140], "description": " ".join(notes), "priority": "Medium",
+            "exp_end_date": day.strftime("%Y-%m-%d 23:59:00") if day else None, "remind_at": remind and str(remind),
+            "reminder_fired": 0, "is_private": 0, "modified": fx.now_datetime(),
+            "subtasks": [{"subject": step, "is_done": 0, "duration_seconds": 0, "instruction": " ".join(notes)}]}
+
+
+def _asker():
+    """The owner's account of the person whose Stick calls. Kept things are somebody's own, so somebody has to have asked."""
+    asked = _stick_requester(_signed_in())
+    if not asked:
+        raise TenderError("Only something a person shared can be kept.")
+    if not fx.db.exists("DocType", "Task"):
+        raise TenderError("This business has no task list.")
+    return _owner_account(asked)
+
+
+def _kept_state(row):
+    """"open", "done", or "gone" when the person deleted its task."""
+    task = next(iter(fx.get_all("Task", filters={"name": row.get("task")}, fields=["name", "status"], limit=1)), None)
+    return "gone" if task is None else "done" if task.get("status") in OVER else "open"
+
+
+@_tender_friendly
+def tender_keep(title, funder="", closes="", link="", amount="", fits=None, note=""):
+    """Keeps one opportunity a person shared, as their own task with a reminder. Returns {status: kept, already, updated
+    or closed, title, closes, remind_at, state}. The same one twice is kept once; a closing date that was missing or has
+    moved is filled in."""
+    owner, at = _asker(), fx.wall_now()  # the business's own clock, as the reminder is read
+    title = _line(title, 100)
+    if not title:
+        raise TenderError("Say what it is called.")
+    day = _moment(closes)
+    if str(closes or "").strip() and day is None:
+        raise TenderError("Give the closing date as yyyy-mm-dd, or leave it out.")
+    row = {"title": title, "funder": _line(funder, 80), "closes": str(day.date()) if day else "", "link": _kept_link(link),
+           "amount": _line(amount, 60), "fits": [_line(f, 60) for f in _clean_list(fits)][:10], "note": _line(note, 300), "owner": owner}
+    if day and day.date() < at.date():
+        return {"status": "closed", "title": title, "closes": row["closes"]}
+    kept = _get_json(KEPT, [])
+    before = next((k for k in kept if k.get("owner") == owner and _same(k, row["link"], title, row["funder"])), None)
+    state = _kept_state(before) if before else "gone"
+    if before and state != "gone":
+        if state == "done" or not row["closes"] or row["closes"] == before["closes"]:
+            return {"status": "already", "title": before["title"], "closes": before["closes"], "state": state}
+        before.update(closes=row["closes"], **{k: row[k] for k in ("funder", "link", "amount", "fits", "note") if row[k] and not before.get(k)})
+        doc = fx.get_doc("Task", before["task"])
+        _put(doc, _kept_task(before, at))
+        doc.save(ignore_permissions=True)
+        status, row = "updated", before
+    else:
+        if before:  # its task was deleted, and now it is shared again
+            kept.remove(before)
+        fields = dict(_kept_task(row, at), doctype="Task", status="Open", owner=owner, client_id=KEPT_ID + uuid.uuid4().hex)
+        doc = fx.get_doc(fields).insert(ignore_permissions=True)
+        row["task"] = doc.name
+        kept.append(row)
+        status = "kept"
+    fx.db.set_default(KEPT, json.dumps(kept[-MAX_KEPT:]))
+    remind = _kept_reminder(row["closes"], at)
+    return {"status": status, "title": row["title"], "closes": row["closes"], "remind_at": str(remind)[:16] if remind else "", "state": "open"}
+
+
+@_tender_friendly
+def tender_kept():
+    """The opportunities the asking person kept and still has open, the first to close first; those without a date last."""
+    owner = _asker()
+    mine = [k for k in _get_json(KEPT, []) if k.get("owner") == owner and _kept_state(k) == "open"]
+    mine.sort(key=lambda k: (not k["closes"], k["closes"]))
+    return {"kept": [{f: k.get(f) for f in ("title", "funder", "closes", "link", "amount", "fits", "note")} for k in mine]}
+
+
 # -- what was said at a briefing ----------------------------------------------------------------------------------
 # Ray 2026-12-25: "So you can send a stupid person to briefing and he comes with word for word". Whoever has the
 # briefing records it on their phone and presses Send. Only the words come here, never the sound. They are kept whole as
@@ -1624,6 +1756,9 @@ _CMDS = [
     ("api.sticks.tenders.briefing_words", tender_briefing_words, [("slug", _R), ("words", _R), ("recording", _R),
                                                                   ("seconds", 0)], ("POST",)),
     ("api.sticks.tenders.briefings_heard", tender_briefings_heard, [("done", None)], ("POST",)),
+    ("api.sticks.tenders.keep", tender_keep, [("title", _R), ("funder", ""), ("closes", ""), ("link", ""), ("amount", ""),
+                                              ("fits", None), ("note", "")], ("POST",)),
+    ("api.sticks.tenders.kept", tender_kept, [], None),
     ("api.sticks.tenders.unplanned", tender_unplanned, [], ("GET", "POST")),
     ("api.sticks.tenders.plan", tender_plan, [("slug", _R), ("tasks", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.equity_get", equity_get, [("space", None)], None),
