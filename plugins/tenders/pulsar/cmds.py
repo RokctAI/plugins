@@ -570,12 +570,18 @@ def choices(items):
 def _enter_space(stack, space, write=False):
     """Work in the picked space (Ray 2026-12-18: "in tender settings i can make filters for each tenant"): space is
     the key of a business the person manages, from Pulsar's api.sticks.spaces. Pulsar checks they may work there
-    (pulsar.space_calls) and the picks are kept in that business's own rows. No space: the signed-in business."""
-    if not str(space or "").strip():
-        return None
+    (pulsar.space_calls) and the picks are kept in that business's own rows. No space: the business signed in at.
+
+    At the platform address no business is signed in at, so a call without a space is refused there ("Pick a business
+    first."), never kept in the platform's own rows. Why fixed (Claude Duet, 2026-12-28, Ray: "Tenders still can't be
+    set per business"): the app sent no space when its screen opened, and the picks it saved went to the platform's
+    rows, which no business's Stick reads."""
+    named = bool(str(space or "").strip())
     try:
         from pulsar import space_calls
-    except ImportError:  # a Pulsar without spaces
+    except ImportError:  # a Pulsar without spaces: one business per site
+        if not named:
+            return None
         raise TenderError("You do not manage that space.") from None
     try:
         return stack.enter_context(space_calls.entered(space, write=write))

@@ -50,6 +50,11 @@ _HOME = FX.db.defaults
 
 @__import__("contextlib").contextmanager
 def _entered(space, write=False):
+    if not space:  # no space: the business signed in at, and none at the platform address (core space_calls.check)
+        if SPACES.get("at_platform"):
+            raise _Refused("Pick a business first.")
+        yield None
+        return
     if space not in SPACES:
         raise _Refused("You do not manage that space.")
     if write and space == "other" and SPACES.get("read_only"):
@@ -130,6 +135,28 @@ class Tenders(unittest.TestCase):
             self.assertEqual(m.tender_prefs_set(categories=["X"], space="other")["status"], "error")
         finally:
             del SPACES["read_only"]
+        self.assertIs(FX.db.defaults, _HOME)
+
+    def test_at_the_platform_address_a_setting_needs_a_business(self):
+        # Ray 2026-12-28: "Tenders still can't be set per business". The platform administrator signs in at the
+        # platform address, where no business is current: a setting without a space is refused, never kept in the
+        # platform's own rows that no business's Stick reads.
+        for v in SPACES.values():
+            v.clear()
+        SPACES["at_platform"] = True
+        try:
+            got = m.tender_prefs_set(categories=["Construction"])
+            self.assertEqual(got, {"status": "error", "message": "Pick a business first."})
+            self.assertEqual(m.tender_prefs_get()["status"], "error")
+            self.assertEqual(m.tender_compliance_get()["status"], "error")
+            self.assertEqual(m.tender_compliance_set({"bbbee": {"held": True}})["status"], "error")
+            self.assertNotIn("sticks_tender_prefs", FX.db.defaults)
+            self.assertNotIn("sticks_tender_compliance", FX.db.defaults)
+            # Naming the business works as before.
+            self.assertEqual(m.tender_prefs_set(categories=["Construction"], space="other")["status"], "saved")
+            self.assertEqual(m.tender_prefs_get(space="other")["prefs"]["categories"], ["Construction"])
+        finally:
+            del SPACES["at_platform"]
         self.assertIs(FX.db.defaults, _HOME)
 
     def test_a_stick_cannot_set_prefs_in_any_space(self):
