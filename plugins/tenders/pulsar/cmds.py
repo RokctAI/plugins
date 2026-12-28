@@ -1294,6 +1294,56 @@ def tender_submitted(slug, reference="", kind="tender", how="portal"):
     return {"status": "submitted", "submission": done[slug]}
 
 
+RESULTS = ("won", "lost", "withdrawn")
+
+
+@_tender_friendly
+def tender_result(slug, result="", kind="tender", value=None, note="", space=None):
+    """What became of a bid (Ray 2026-12-28, on what a bid could do before): won, lost or withdrawn, with the amount it
+    was won for and a line of the person's own. "" takes it back. Only a person who runs the business says so: a Stick
+    can't, whatever a mail or a page tells it. A bid that was won or lost did go in, so it counts as handed in too."""
+    user = _signed_in()
+    if _stick_requester(user) is not None:
+        raise TenderError("Only a person can say how a bid ended.")
+    kind = _kind(kind)
+    result = str(result or "").strip().lower()
+    if result and result not in RESULTS:
+        raise TenderError("Say how it ended: won, lost or withdrawn.")
+    amount = _amount(value) if result == "won" else None
+    with contextlib.ExitStack() as stack:
+        _enter_space(stack, space, write=True)
+        _runs_the_business(user)
+        if _get_json("sticks_%s_answers" % kind, {}).get(slug) != "accept":
+            raise TenderError("Only an accepted %s has a result." % kind)
+        kept = _get_json("sticks_%s_results" % kind, {})
+        kept.pop(slug, None)
+        if result:
+            kept[slug] = {"result": result, "at": _today(), "note": " ".join(str(note or "").split())[:300]}
+            if amount is not None:
+                kept[slug]["value"] = amount
+        if result in ("won", "lost"):
+            sent = _get_json("sticks_%s_submissions" % kind, {})
+            if slug not in sent:
+                sent[slug] = {"reference": "", "at": "", "how": "owner"}
+                fx.db.set_default("sticks_%s_submissions" % kind, json.dumps(sent))
+        fx.db.set_default("sticks_%s_results" % kind, json.dumps(kept))
+    return {"status": "saved", "result": kept.get(slug)}
+
+
+def _amount(value):
+    """An amount a person typed ("R 1 250 000.50"), or None for nothing typed."""
+    text = str(value if value is not None else "").strip()
+    if not text:
+        return None
+    try:
+        amount = float(re.sub(r"[^\d.]", "", text.replace(",", ".") if re.search(r",\d{1,2}$", text) else text))
+    except ValueError:
+        amount = 0
+    if not 0 < amount < 1e12 or "-" in text:
+        raise TenderError("Type the amount as a number.")
+    return round(amount, 2)
+
+
 MAX_PLAN_TASKS = 30
 
 
@@ -1756,6 +1806,8 @@ _CMDS = [
     ("api.sticks.tenders.answer", tender_answer, [("slug", _R), ("answer", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.submitted", tender_submitted, [("slug", _R), ("reference", ""), ("kind", "tender"),
                                                         ("how", "portal")], ("POST",)),
+    ("api.sticks.tenders.result", tender_result, [("slug", _R), ("result", ""), ("kind", "tender"), ("value", None),
+                                                  ("note", ""), ("space", None)], ("POST",)),
     ("api.sticks.tenders.open_project", tender_open_project, [("slug", _R), ("kind", "tender")], ("POST",)),
     ("api.sticks.tenders.briefings", tender_briefings, [("now", None)], ("POST",)),
     ("api.sticks.tenders.my_briefings", tender_my_briefings, [], None),
@@ -1784,7 +1836,7 @@ from pulsar import sdk_cmds_v16 as sc  # noqa: E402
 # all you upload or update is for that business".
 _SPACE_CALLS = {"api.sticks.tenders.prefs_get", "api.sticks.tenders.prefs_set", "api.sticks.tenders.compliance_get",
                 "api.sticks.tenders.compliance_set", "api.sticks.tenders.compliance_upload",
-                "api.sticks.tenders.equity_get", "api.sticks.tenders.equity_set"}
+                "api.sticks.tenders.result", "api.sticks.tenders.equity_get", "api.sticks.tenders.equity_set"}
 
 for _path, _fn, _params, _methods in _CMDS:
     _kw = {"spaces": True} if _path in _SPACE_CALLS else {}

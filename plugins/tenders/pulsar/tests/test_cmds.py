@@ -98,17 +98,17 @@ class Tenders(unittest.TestCase):
     def test_cmds_keep_their_names_and_writes_are_post(self):
         names = {p: k["methods"] for p, k in REGISTERED}
         self.assertEqual(set(names), {"api.sticks.tenders." + n for n in (
-            "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted",
+            "prefs_get", "prefs_set", "matches", "compliance_get", "compliance_set", "compliance_upload", "answer", "submitted", "result",
             "plan", "open_project", "briefings", "my_briefings", "briefing_send", "briefing_words", "briefings_heard",
             "equity_get", "equity_set", "equity_check", "equity_shown", "equity_answer", "unplanned",
             "files", "business", "paper")})
-        for w in ("prefs_set", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "briefings", "briefing_send", "briefing_words",
+        for w in ("prefs_set", "result", "compliance_set", "compliance_upload", "answer", "plan", "open_project", "briefings", "briefing_send", "briefing_words",
                   "briefings_heard", "equity_set", "equity_check", "equity_shown", "equity_answer"):
             self.assertEqual(names["api.sticks.tenders." + w], ("POST",), w)
         self.assertTrue(all(not k["guest"] for _, k in REGISTERED))
         named = {p for p, k in REGISTERED if k.get("spaces")}  # answer at the platform address, for a picked business
         self.assertEqual(named, {"api.sticks.tenders." + n for n in (
-            "prefs_get", "prefs_set", "compliance_get", "compliance_set", "compliance_upload", "equity_get", "equity_set")})
+            "prefs_get", "prefs_set", "compliance_get", "compliance_set", "compliance_upload", "result", "equity_get", "equity_set")})
 
     def test_filters_keep_national_and_drop_closed(self):
         got = [i["slug"] for i in m.matches(ITEMS, {"categories": ["construction"], "provinces": ["Limpopo"]})]
@@ -1242,6 +1242,38 @@ class PackTest(unittest.TestCase):
         self.assertIn("Only an accepted", m.tender_paper("csd", "no")["message"])
         self.assertIn("no copy", m.tender_paper("bbbee", "wire")["message"])
         self.assertEqual(opened, [])  # nothing was read for anybody who may not
+
+    def test_a_bid_is_won_with_its_amount_and_counts_as_handed_in(self):
+        got = m.tender_result("wire", "Won", value="R 1 250 000,50", note="  Twelve\nsubstations ")
+        self.assertEqual(got, {"status": "saved", "result": {"result": "won", "at": m._today(), "note": "Twelve substations", "value": 1250000.5}})
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_submissions"]), {"wire": {"reference": "", "at": "", "how": "owner"}})
+        self.assertEqual(m.tender_result("wire", "lost", value="7")["result"], {"result": "lost", "at": m._today(), "note": ""})
+        self.assertEqual(m.tender_result("wire")["result"], None)  # taken back
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_results"]), {})
+
+    def test_a_withdrawn_bid_was_not_handed_in_and_a_portals_record_stays(self):
+        self.assertEqual(m.tender_result("wire", "withdrawn")["result"]["result"], "withdrawn")
+        self.assertNotIn("sticks_tender_submissions", FX.db.defaults)
+        sent = m.tender_submitted("wire", "REF1")["submission"]
+        m.tender_result("wire", "won")
+        self.assertEqual(json.loads(FX.db.defaults["sticks_tender_submissions"]), {"wire": sent})
+
+    def test_a_result_that_is_none_changes_nothing(self):
+        for slug, result, value in (("no", "won", None), ("never", "won", None), ("wire", "maybe", None), ("wire", "won", "a lot"),
+                                    ("wire", "won", "-5"), ("wire", "won", "0"), ("wire", "won", "1.2.3")):
+            self.assertEqual(m.tender_result(slug, result, value=value)["status"], "error", (slug, result, value))
+        self.assertNotIn("sticks_tender_results", FX.db.defaults)
+
+    def test_who_may_say_how_a_bid_ended(self):
+        for user, asked in (("worker@example.test", None), ("customer@example.test", None), ("Guest", None), ("stick", "owner@example.test")):
+            FX.session.user, STICK["user"] = user, asked
+            self.assertEqual(m.tender_result("wire", "won")["status"], "error", (user, asked))
+        FX.session.user, STICK["user"] = "owner@example.test", None
+        self.assertEqual(m.tender_result("wire", "won", space="locked")["message"], "You do not manage that space.")
+        self.assertEqual(m.tender_result("wire", "won", space="other")["status"], "error")  # another business never accepted it
+        self.assertNotIn("sticks_tender_results", FX.db.defaults)
+        FX.session.user = "manager@example.test"
+        self.assertEqual(m.tender_result("wire", "won")["status"], "saved")
 
     def test_staff_and_customers_see_neither_files_nor_facts(self):
         for user in ("worker@example.test", "customer@example.test", "Guest"):
