@@ -15,7 +15,14 @@ What to know (LinkedIn's documentation, read 2026-12-28):
 
 - A key lasts 60 days and LinkedIn gives no refresh token to apps like ours: the person connects again after that.
 - At most 150 calls a day for one person and 100,000 for the app. A post is one call, with a picture three.
-- LinkedIn's API terms forbid automating posts, and its AI policy wants the person to see and change AI-written text
-  first. So the yes to each single post is fixed: no "always allow" and no post while nobody is there.
+- LinkedIn's API Terms of Use, 3.1, forbid to "use the Content or the APIs to automate posting on the LinkedIn
+  Services", and its AI policy wants no automated posting of AI-written text "without end user involvement". So the yes
+  to each single post is fixed: no "always allow", no post while nobody is there, and none kept for a later time. Its
+  API has no time to give either. The person can schedule a post in LinkedIn itself.
+- 3.1 (4): words written for somebody can be changed by them first, and they are told that our privacy policy covers
+  them. The question's card has the pencil, the sheet before the sign-in has the sentence.
+- 4.1, 4.2: of what LinkedIn answers only the key and the person's number may be kept. So no post id and no link.
+- 5.2: before the sign-in the person is told what is used, when, and how to end it, and again when the key ended.
+- A video isn't taken yet: LinkedIn works on it for minutes before a post can name it (the queue has the plan).
 - LinkedIn documents no way for an app to end a key early. Disconnect deletes ours; the person can also take it back
   at LinkedIn, under Settings, Data privacy, Permitted services.

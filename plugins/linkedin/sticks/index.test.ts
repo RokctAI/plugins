@@ -1,6 +1,6 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { PICTURE_BYTES, POST_CHARS, tools } from "./index.ts";
+import { PICTURE_BYTES, POST_CHARS, TIMES, tools } from "./index.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -53,7 +53,9 @@ test("posts exactly the text, for everyone, as that person", async () => {
   const calls = linkedin(up);
   const text = "We did it.\n\n#work (100%) *really* <b>";
   const out = await post({ text });
-  assert.deepEqual(out, { posted: true, link: "https://www.linkedin.com/feed/update/urn:li:share:123/" });
+  // LinkedIn's terms let us keep the key and the person's number only, so its own id of the post goes nowhere.
+  assert.deepEqual([out.posted, Object.keys(out)], [true, ["posted", "note"]]);
+  assert.equal(JSON.stringify(out).includes("123"), false);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "https://api.linkedin.com/v2/ugcPosts");
   assert.equal((calls[0].init.headers as Record<string, string>).Authorization, "Bearer tok");
@@ -137,4 +139,18 @@ test("a refusal is said in plain words, without LinkedIn's own text", async () =
     linkedin({ status, body: { message: "urn:li:person:p1 secret detail" } });
     await assert.rejects(post({}), (e: Error) => words.test(e.message) && !e.message.includes("secret detail"));
   }
+});
+
+test("no answer for the picture means nothing was posted, and the post itself never starts", async () => {
+  const picture = async () => ({ bytes: new Uint8Array(1), mimeType: "image/png" });
+  for (const answers of [[new TypeError("fetch failed")], [place("https://api.linkedin.com/x"), new TypeError("fetch failed")]] as Answer[][]) {
+    const many = answers.length;
+    const calls = linkedin(...answers);
+    await assert.rejects(post({ picture: "a" }, ctx({ picture })), /did not answer for the picture. Nothing was posted/);
+    assert.equal(calls.length, many);
+  }
+});
+
+test("a Stick hears the end before it stops waiting", () => {
+  assert.ok(TIMES.pictureMs + TIMES.postMs < 50_000);
 });
