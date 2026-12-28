@@ -15,14 +15,15 @@
 """Which countries a grant is for, read from its listing's own words (Ray 2026-12-26: he was offered grants for Indian
 and Portuguese startups). The public grant list names the countries of nearly every grant, as its source gives them (``countries``;
 Ray 2026-12-28: "Sticks is not checking countries"), and then only they count. A grant without them is read by its title
-("(Portugal)", "for Indian Startups"), its funder's name ("Government of Canada") or its funder's web address (ffg.at).
+("(Portugal)", "for Indian Startups").
 
 Pure code, no model and no network. ``open_to`` answers one of three:
 - "yes": the listing names the business's own country, its continent, or the whole world;
-- "no": it names another place and none of those, or says nothing and the funder's own site stands under another
-  country's domain;
-- "unclear": it says nothing at all. The card then tells the owner so.
-A business whose own records name no country gets only what is open to everybody: nothing else can be checked for it.
+- "no": it names another place and none of those;
+- "unclear": it names no country. It counts as open to the whole world (Ray 2026-12-28: "If no named can't it treat as
+  global?") and is offered to everybody; the card tells the owner that the listing doesn't say. Where the funder itself
+  sits never keeps a business out: a funder in Germany may well pay for work anywhere.
+A business whose own records name no country gets what is open to everybody or names no country.
 """
 
 import re
@@ -335,7 +336,9 @@ def for_everybody(item):
 def open_to(item, country):
     """Whether a business in this country (two letters) may be meant by a grant: "yes", "no" or "unclear"."""
     if country not in COUNTRIES:
-        return "yes" if for_everybody(item) else "no"
+        if for_everybody(item):
+            return "yes"
+        return "no" if any(named(item.get(k)) for k in ("countries", "country", "title", "eligibility")) else "unclear"
     # The countries that the source lists decide alone: "Africa Prize" may well be for Nigeria only.
     listed = _said(" / ".join(str(item.get(k) or "") for k in ("countries", "country")), country)
     if listed:
@@ -353,7 +356,5 @@ def open_to(item, country):
     funder = str(item.get("organization") or "")
     if _WORLDWIDE.search(funder):  # "German Corporation for International Cooperation" pays far from home
         return "unclear"
-    places = named(funder) or [p for p in (_domain(link),) if p]
-    if not places:
-        return "unclear"
-    return "yes" if any(country in p for p in places) else "no"
+    places = named(funder) or [_domain(link)]
+    return "yes" if any(country in p for p in places) else "unclear"

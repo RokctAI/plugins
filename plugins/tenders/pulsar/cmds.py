@@ -453,7 +453,7 @@ def _our_country():
     try:
         company = _company()
         return places.code_of(fx.db.get_value("Company", company, "country") if company else fx.db.get_default("country"))
-    except Exception:  # then only what is open to everybody is offered (places.open_to)
+    except Exception:  # then only what is open to everybody, or names no country, is offered (places.open_to)
         fx.log_error("grant country", fx.get_traceback())
         return ""
 
@@ -461,7 +461,7 @@ def _our_country():
 ONLY_HERE = "We only know public tenders in South Africa for now. Grants are for other countries too."
 
 
-NO_COUNTRY = "This business's records don't name its country, so only grants that are open to every country are shown."
+NO_COUNTRY = "This business's records don't name its country, so only grants that are open to every country, or name none, are shown."
 
 
 def _tenders_for_us():
@@ -472,15 +472,15 @@ def _tenders_for_us():
 
 def for_us(items, country):
     """The grants a business in this country may apply for (Ray 2026-12-26: he was offered grants for Indian and
-    Portuguese startups). One for another place is left out. One whose listing doesn't say comes after the ones that do,
-    and carries open_to "unclear", so that its card can say so."""
+    Portuguese startups). One for another place is left out. One whose listing names no country counts as
+    open to all, in its own place in the list, and carries open_to "unclear", so that its card can say so."""
     said = [dict(i, open_to=places.open_to(i, country)) for i in items if not is_article(i)]
     name = places.name_of(country)
     if name:  # on the card, in the owner's sight, beside why it fits their picks
         said = [dict(i, fit_reasons=["Open to businesses in %s" % name] + (
             ["Matches your work in %s" % str(i["category"]).lower()] if i.get("category") else [])) if i["open_to"] == "yes" else i
                 for i in said]
-    return [i for i in said if i["open_to"] == "yes"] + [i for i in said if i["open_to"] == "unclear"]
+    return [i for i in said if i["open_to"] != "no"]
 
 
 def compliance_gaps(item, profile, today, kind="tender"):

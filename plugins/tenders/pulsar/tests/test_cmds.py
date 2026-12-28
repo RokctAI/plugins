@@ -459,10 +459,10 @@ class Tenders(unittest.TestCase):
     GRANTS = (
         ("InovIA: Vouchers for Innovation Program (Portugal)", "FCT", "https://www.fct.pt/financiamento/", "no"),
         ("CFAs: FinGlobe Open Challenge Programme 3.0 for Indian Startups", "Sayuj", "https://sayuj.net/contest-detail", "no"),
-        ("Apply for Dubbing High-Quality Foreign Children\u2019s Films", "Nederlands Filmfonds", "https://www.filmfonds.nl/subsidies/", "no"),
-        ("Broadband Expansion", "FFG", "https://www.ffg.at/Breitband2030/", "no"),
-        ("Call for Defence Electronics Manufacturing Support", "European Commission", "https://ec.europa.eu/info/", "no"),
-        ("Call for Expression of Interest for Tech-Savvy SMEs", "Mantra", "https://mantra-project.eu/", "no"),
+        ("Apply for Dubbing High-Quality Foreign Children\u2019s Films", "Nederlands Filmfonds", "https://www.filmfonds.nl/subsidies/", "unclear"),
+        ("Broadband Expansion", "FFG", "https://www.ffg.at/Breitband2030/", "unclear"),
+        ("Call for Defence Electronics Manufacturing Support", "European Commission", "https://ec.europa.eu/info/", "unclear"),
+        ("Call for Expression of Interest for Tech-Savvy SMEs", "Mantra", "https://mantra-project.eu/", "unclear"),
         ("Expanding into International Markets (Canada)", "Government of Canada", "https://agriculture.canada.ca/en", "no"),
         ("Energy Transition Challenge Fund \u2013 Nigeria: Commercial Window", "AECF (Africa Enterprise Challenge Fund)", "https://www.aecfafrica.org/", "no"),
         ("West African Food Fund", "Trust", "https://trust.org/", "no"),
@@ -500,8 +500,6 @@ class Tenders(unittest.TestCase):
         said = {i["title"].replace("Grant Opportunity: ", ""): i["open_to"] for i in got}
         for title, _o, _l, want in self.GRANTS:
             self.assertEqual(said.get(title, "no"), want, title)
-        # the ones that say so come first
-        self.assertEqual([i["open_to"] for i in got], sorted((i["open_to"] for i in got), reverse=True))
 
     def test_an_article_is_no_grant(self):
         got, _cats = self._grants()
@@ -512,9 +510,19 @@ class Tenders(unittest.TestCase):
         self.assertIn("Grant Opportunity: " + self.GRANTS[0][0], [i["title"] for i in got])
         self.assertNotIn("Grant Opportunity: " + self.GRANTS[10][0], [i["title"] for i in got])
 
-    def test_a_business_without_a_country_gets_only_what_is_open_to_everybody(self):
+    def test_a_business_without_a_country_gets_only_what_is_open_to_everybody_or_names_none(self):
         got, _cats = self._grants("")
-        self.assertEqual([i["title"] for i in got], ["Grant Opportunity: Fintech prize, open to founders worldwide"])
+        want = {t for t, _o, _l, w in self.GRANTS if w == "unclear"} | {
+            "Fintech prize, open to founders worldwide", "Women in Business Fund", "Call for CreativeTech Startups to join Timbuktoo Launchpad"}
+        self.assertEqual({i["title"].replace("Grant Opportunity: ", "") for i in got}, want)
+
+    def test_a_grant_that_names_no_country_is_offered_to_every_business(self):
+        """Ray 2026-12-28: "If no named can't it treat as global?" """
+        silent = {"slug": "s", "title": "Open call", "organization": "Australian Department of Defence",
+                  "applying_link": "https://fund.org.au/call", "countries": "Climate Change, Technology"}
+        for country in ("ZA", "KE", "DE", "IN", ""):
+            self.assertEqual([i["open_to"] for i in m.for_us([silent], country)], ["unclear"], country)
+        self.assertEqual(m.places.open_to(silent, "AU"), "yes")
 
     def test_the_countries_of_the_source_decide(self):
         """Ray 2026-12-28: "Sticks is not checking countries". Shaped like rows of the list of that day."""
