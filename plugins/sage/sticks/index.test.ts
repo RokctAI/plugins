@@ -38,17 +38,29 @@ test("unpaid_only maps to 1 or 0", async () => {
 test("create_invoice passes lines through to the Pulsar cmd", async () => {
   const { calls, ctx } = bridge({ status: "created" });
   const lines = [{ description: "Water", quantity: 2, unit_price: 8.5 }];
-  await tool("sage_create_invoice").run({ customer_id: 5, lines, reference: "PO-1" }, ctx);
+  await tool("sage_create_invoice").run(
+    { customer_id: 5, lines, reference: "PO-1" },
+    ctx,
+  );
   assert.equal(calls[0].cmd, "api.connectors.sage.create_invoice");
   assert.equal(calls[0].args.customer_id, 5);
   assert.deepEqual(calls[0].args.lines, lines);
 });
 
 test("Pulsar error status becomes a thrown error", async () => {
-  const { ctx } = bridge({ status: "error", message: "Sage is not connected." });
-  await assert.rejects(tool("sage_get_invoice").run({ invoice_id: 1 }, ctx), /Sage is not connected/);
+  const { ctx } = bridge({
+    status: "error",
+    message: "Sage is not connected.",
+  });
+  await assert.rejects(
+    tool("sage_get_invoice").run({ invoice_id: 1 }, ctx),
+    /Sage is not connected/,
+  );
 });
 
 test("throws when the Pulsar bridge is missing", async () => {
-  await assert.rejects(tool("sage_list_suppliers").run({}, { connection: {} }), /Pulsar bridge/);
+  await assert.rejects(
+    tool("sage_list_suppliers").run({}, { connection: {} }),
+    /Pulsar bridge/,
+  );
 });

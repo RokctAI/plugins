@@ -9,10 +9,18 @@ function token(ctx: Ctx): string {
   return t;
 }
 
-async function cal(path: string, ctx: Ctx, init: RequestInit = {}): Promise<unknown> {
+async function cal(
+  path: string,
+  ctx: Ctx,
+  init: RequestInit = {},
+): Promise<unknown> {
   const res = await fetch(`${CAL}${path}`, {
     ...init,
-    headers: { Authorization: `Bearer ${token(ctx)}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
+    headers: {
+      Authorization: `Bearer ${token(ctx)}`,
+      "Content-Type": "application/json",
+      ...(init.headers ?? {}),
+    },
   });
   if (!res.ok) throw new Error(`Calendar ${res.status}: ${await res.text()}`);
   return res.json();
@@ -21,7 +29,8 @@ async function cal(path: string, ctx: Ctx, init: RequestInit = {}): Promise<unkn
 export const tools = [
   {
     name: "calendar_list_events",
-    description: "List events on the primary calendar between two ISO datetimes.",
+    description:
+      "List events on the primary calendar between two ISO datetimes.",
     input_schema: {
       type: "object",
       properties: {
@@ -32,7 +41,10 @@ export const tools = [
       required: ["start", "end"],
     },
     write: false,
-    run: async (input: { start: string; end: string; limit?: number }, ctx: Ctx) => {
+    run: async (
+      input: { start: string; end: string; limit?: number },
+      ctx: Ctx,
+    ) => {
       const q = new URLSearchParams({
         timeMin: input.start,
         timeMax: input.end,
@@ -45,7 +57,8 @@ export const tools = [
   },
   {
     name: "calendar_free_busy",
-    description: "Return busy periods on the primary calendar between two ISO datetimes.",
+    description:
+      "Return busy periods on the primary calendar between two ISO datetimes.",
     input_schema: {
       type: "object",
       properties: {
@@ -58,26 +71,41 @@ export const tools = [
     run: async (input: { start: string; end: string }, ctx: Ctx) =>
       cal("/freeBusy", ctx, {
         method: "POST",
-        body: JSON.stringify({ timeMin: input.start, timeMax: input.end, items: [{ id: "primary" }] }),
+        body: JSON.stringify({
+          timeMin: input.start,
+          timeMax: input.end,
+          items: [{ id: "primary" }],
+        }),
       }),
   },
   {
     name: "calendar_create_event",
-    description: "Create an event on the primary calendar. Needs owner approval.",
+    description:
+      "Create an event on the primary calendar. Needs owner approval.",
     input_schema: {
       type: "object",
       properties: {
         summary: { type: "string" },
         start: { type: "string", description: "ISO 8601 start with offset." },
         end: { type: "string", description: "ISO 8601 end with offset." },
-        attendees: { type: "array", items: { type: "string" }, description: "Attendee email addresses." },
+        attendees: {
+          type: "array",
+          items: { type: "string" },
+          description: "Attendee email addresses.",
+        },
         description: { type: "string" },
       },
       required: ["summary", "start", "end"],
     },
     write: true,
     run: async (
-      input: { summary: string; start: string; end: string; attendees?: string[]; description?: string },
+      input: {
+        summary: string;
+        start: string;
+        end: string;
+        attendees?: string[];
+        description?: string;
+      },
       ctx: Ctx,
     ) =>
       cal("/calendars/primary/events", ctx, {

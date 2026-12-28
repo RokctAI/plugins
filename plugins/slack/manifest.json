@@ -7,8 +7,17 @@
   "job": "chat",
   "plans": ["team", "ultra"],
   "sides": {
-    "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["slack_list_channels", "slack_read_channel", "slack_list_users", "slack_post_message", "slack_reply_thread"]}
+    "pulsar": { "module": "pulsar/cmds.py" },
+    "sticks": {
+      "entry": "sticks/index.ts",
+      "tools": [
+        "slack_list_channels",
+        "slack_read_channel",
+        "slack_list_users",
+        "slack_post_message",
+        "slack_reply_thread"
+      ]
+    }
   },
   "auth": "oauth2",
   "platform_keys": ["SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET"],
@@ -26,11 +35,23 @@
     "sign_in_host": "slack.com",
     "prompts": ["What did the team talk about today?"],
     "tools": [
-      {"name": "slack_list_channels", "title": "See your channels", "asks": false},
-      {"name": "slack_read_channel", "title": "Read a channel", "asks": false},
-      {"name": "slack_list_users", "title": "See your team", "asks": false},
-      {"name": "slack_post_message", "title": "Post a message", "asks": true},
-      {"name": "slack_reply_thread", "title": "Reply in a thread", "asks": false}
+      {
+        "name": "slack_list_channels",
+        "title": "See your channels",
+        "asks": false
+      },
+      {
+        "name": "slack_read_channel",
+        "title": "Read a channel",
+        "asks": false
+      },
+      { "name": "slack_list_users", "title": "See your team", "asks": false },
+      { "name": "slack_post_message", "title": "Post a message", "asks": true },
+      {
+        "name": "slack_reply_thread",
+        "title": "Reply in a thread",
+        "asks": false
+      }
     ]
   }
 }
