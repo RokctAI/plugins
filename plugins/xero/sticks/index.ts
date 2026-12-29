@@ -3,7 +3,11 @@ type Ctx = { connection: Record<string, unknown> };
 
 const XERO = "https://api.xero.com/api.xro/2.0";
 
-async function xero(path: string, ctx: Ctx, init: RequestInit = {}): Promise<unknown> {
+async function xero(
+  path: string,
+  ctx: Ctx,
+  init: RequestInit = {},
+): Promise<unknown> {
   const token = String(ctx.connection.access_token ?? "");
   const tenant = String(ctx.connection.tenant_id ?? "");
   if (!token || !tenant) throw new Error("Xero is not connected");
@@ -34,7 +38,9 @@ export const tools = [
     },
     write: false,
     run: async (input: { page?: number; unpaid_only?: boolean }, ctx: Ctx) => {
-      const q = new URLSearchParams({ page: String(Math.max(input.page ?? 1, 1)) });
+      const q = new URLSearchParams({
+        page: String(Math.max(input.page ?? 1, 1)),
+      });
       if (input.unpaid_only) q.set("where", 'Status=="AUTHORISED"');
       return xero(`/Invoices?${q}`, ctx);
     },
@@ -42,7 +48,11 @@ export const tools = [
   {
     name: "xero_get_invoice",
     description: "Get one invoice by its Xero InvoiceID.",
-    input_schema: { type: "object", properties: { invoice_id: { type: "string" } }, required: ["invoice_id"] },
+    input_schema: {
+      type: "object",
+      properties: { invoice_id: { type: "string" } },
+      required: ["invoice_id"],
+    },
     write: false,
     run: async (input: { invoice_id: string }, ctx: Ctx) =>
       xero(`/Invoices/${encodeURIComponent(input.invoice_id)}`, ctx),
@@ -59,14 +69,21 @@ export const tools = [
     },
     write: false,
     run: async (input: { name_contains?: string; page?: number }, ctx: Ctx) => {
-      const q = new URLSearchParams({ page: String(Math.max(input.page ?? 1, 1)) });
-      if (input.name_contains) q.set("where", `Name.Contains("${input.name_contains.replace(/"/g, '\\"')}")`);
+      const q = new URLSearchParams({
+        page: String(Math.max(input.page ?? 1, 1)),
+      });
+      if (input.name_contains)
+        q.set(
+          "where",
+          `Name.Contains("${input.name_contains.replace(/"/g, '\\"')}")`,
+        );
       return xero(`/Contacts?${q}`, ctx);
     },
   },
   {
     name: "xero_create_invoice",
-    description: "Create a draft invoice for an existing Xero contact. Needs owner approval.",
+    description:
+      "Create a draft invoice for an existing Xero contact. Needs owner approval.",
     input_schema: {
       type: "object",
       properties: {
@@ -79,7 +96,10 @@ export const tools = [
               description: { type: "string" },
               quantity: { type: "number" },
               unit_amount: { type: "number" },
-              account_code: { type: "string", description: "Xero account code, e.g. 200 for sales." },
+              account_code: {
+                type: "string",
+                description: "Xero account code, e.g. 200 for sales.",
+              },
             },
             required: ["description", "unit_amount"],
           },
@@ -94,7 +114,12 @@ export const tools = [
     run: async (
       input: {
         contact_id: string;
-        lines: { description: string; quantity?: number; unit_amount: number; account_code?: string }[];
+        lines: {
+          description: string;
+          quantity?: number;
+          unit_amount: number;
+          account_code?: string;
+        }[];
         date?: string;
         due_date?: string;
         reference?: string;

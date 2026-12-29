@@ -7,8 +7,16 @@
   "job": "books",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["xero_list_invoices", "xero_get_invoice", "xero_list_contacts", "xero_create_invoice"]}
+    "pulsar": { "module": "pulsar/cmds.py" },
+    "sticks": {
+      "entry": "sticks/index.ts",
+      "tools": [
+        "xero_list_invoices",
+        "xero_get_invoice",
+        "xero_list_contacts",
+        "xero_create_invoice"
+      ]
+    }
   },
   "auth": "oauth2",
   "platform_keys": ["XERO_CLIENT_ID", "XERO_CLIENT_SECRET"],
@@ -26,10 +34,22 @@
     "sign_in_host": "xero.com",
     "prompts": ["Who owes us money this month?"],
     "tools": [
-      {"name": "xero_list_invoices", "title": "See your invoices", "asks": false},
-      {"name": "xero_get_invoice", "title": "Read an invoice", "asks": false},
-      {"name": "xero_list_contacts", "title": "See your contacts", "asks": false},
-      {"name": "xero_create_invoice", "title": "Make an invoice", "asks": true}
+      {
+        "name": "xero_list_invoices",
+        "title": "See your invoices",
+        "asks": false
+      },
+      { "name": "xero_get_invoice", "title": "Read an invoice", "asks": false },
+      {
+        "name": "xero_list_contacts",
+        "title": "See your contacts",
+        "asks": false
+      },
+      {
+        "name": "xero_create_invoice",
+        "title": "Make an invoice",
+        "asks": true
+      }
     ]
   }
 }

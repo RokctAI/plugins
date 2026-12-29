@@ -13,18 +13,29 @@ function conn(ctx: Ctx): { token: string; realm: string } {
 
 async function query(sql: string, ctx: Ctx): Promise<unknown> {
   const { token, realm } = conn(ctx);
-  const res = await fetch(`${BASE}/${realm}/query?query=${encodeURIComponent(sql)}&${MINOR}`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-  });
+  const res = await fetch(
+    `${BASE}/${realm}/query?query=${encodeURIComponent(sql)}&${MINOR}`,
+    {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    },
+  );
   if (!res.ok) throw new Error(`QuickBooks ${res.status}: ${await res.text()}`);
   return res.json();
 }
 
-async function write(entity: "customer" | "invoice", body: unknown, ctx: Ctx): Promise<unknown> {
+async function write(
+  entity: "customer" | "invoice",
+  body: unknown,
+  ctx: Ctx,
+): Promise<unknown> {
   const { token, realm } = conn(ctx);
   const res = await fetch(`${BASE}/${realm}/${entity}?${MINOR}`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": "application/json" },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`QuickBooks ${res.status}: ${await res.text()}`);
@@ -42,7 +53,10 @@ export const tools = [
     input_schema: { type: "object", properties: { limit: { type: "number" } } },
     write: false,
     run: async (input: { limit?: number }, ctx: Ctx) =>
-      query(`select * from Invoice orderby TxnDate desc maxresults ${limit(input.limit)}`, ctx),
+      query(
+        `select * from Invoice orderby TxnDate desc maxresults ${limit(input.limit)}`,
+        ctx,
+      ),
   },
   {
     name: "qbo_get_invoice",
@@ -55,10 +69,17 @@ export const tools = [
     write: false,
     run: async (input: { id: string }, ctx: Ctx) => {
       const { token, realm } = conn(ctx);
-      const res = await fetch(`${BASE}/${realm}/invoice/${encodeURIComponent(input.id)}?${MINOR}`, {
-        headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-      });
-      if (!res.ok) throw new Error(`QuickBooks ${res.status}: ${await res.text()}`);
+      const res = await fetch(
+        `${BASE}/${realm}/invoice/${encodeURIComponent(input.id)}?${MINOR}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/json",
+          },
+        },
+      );
+      if (!res.ok)
+        throw new Error(`QuickBooks ${res.status}: ${await res.text()}`);
       return res.json();
     },
   },
@@ -83,20 +104,28 @@ export const tools = [
       required: ["display_name"],
     },
     write: true,
-    run: async (input: { display_name: string; email?: string; phone?: string }, ctx: Ctx) =>
+    run: async (
+      input: { display_name: string; email?: string; phone?: string },
+      ctx: Ctx,
+    ) =>
       write(
         "customer",
         {
           DisplayName: input.display_name,
-          ...(input.email ? { PrimaryEmailAddr: { Address: input.email } } : {}),
-          ...(input.phone ? { PrimaryPhone: { FreeFormNumber: input.phone } } : {}),
+          ...(input.email
+            ? { PrimaryEmailAddr: { Address: input.email } }
+            : {}),
+          ...(input.phone
+            ? { PrimaryPhone: { FreeFormNumber: input.phone } }
+            : {}),
         },
         ctx,
       ),
   },
   {
     name: "qbo_create_invoice",
-    description: "Create an invoice for an existing customer. Needs owner approval.",
+    description:
+      "Create an invoice for an existing customer. Needs owner approval.",
     input_schema: {
       type: "object",
       properties: {
@@ -109,7 +138,11 @@ export const tools = [
             properties: {
               description: { type: "string" },
               amount: { type: "number" },
-              item_id: { type: "string", description: "Optional QuickBooks item id; omit for a free-text line." },
+              item_id: {
+                type: "string",
+                description:
+                  "Optional QuickBooks item id; omit for a free-text line.",
+              },
             },
             required: ["description", "amount"],
           },
@@ -119,7 +152,10 @@ export const tools = [
     },
     write: true,
     run: async (
-      input: { customer_id: string; lines: { description: string; amount: number; item_id?: string }[] },
+      input: {
+        customer_id: string;
+        lines: { description: string; amount: number; item_id?: string }[];
+      },
       ctx: Ctx,
     ) =>
       write(
