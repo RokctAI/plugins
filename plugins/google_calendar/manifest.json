@@ -7,8 +7,15 @@
   "job": "calendar",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["calendar_list_events", "calendar_free_busy", "calendar_create_event"]}
+    "pulsar": { "module": "pulsar/cmds.py" },
+    "sticks": {
+      "entry": "sticks/index.ts",
+      "tools": [
+        "calendar_list_events",
+        "calendar_free_busy",
+        "calendar_create_event"
+      ]
+    }
   },
   "auth": "oauth2",
   "platform_keys": ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
@@ -24,11 +31,26 @@
     "made_by_url": "https://workspace.google.com/products/calendar/",
     "privacy_url": "https://policies.google.com/privacy",
     "sign_in_host": "google.com",
-    "prompts": ["What is on my diary tomorrow?", "Find an hour for a call this week"],
+    "prompts": [
+      "What is on my diary tomorrow?",
+      "Find an hour for a call this week"
+    ],
     "tools": [
-      {"name": "calendar_list_events", "title": "See your events", "asks": false},
-      {"name": "calendar_free_busy", "title": "Find when you are free", "asks": false},
-      {"name": "calendar_create_event", "title": "Book an event", "asks": true}
+      {
+        "name": "calendar_list_events",
+        "title": "See your events",
+        "asks": false
+      },
+      {
+        "name": "calendar_free_busy",
+        "title": "Find when you are free",
+        "asks": false
+      },
+      {
+        "name": "calendar_create_event",
+        "title": "Book an event",
+        "asks": true
+      }
     ]
   }
 }
