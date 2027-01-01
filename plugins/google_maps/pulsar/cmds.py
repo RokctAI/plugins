@@ -19,7 +19,8 @@ The key is ours, so what it may cost has an end: DAY_SEARCHES for each business,
 stay under what Google gives free each month (10,000 of each, read 2027-01-01; then 7 and 2 dollars per 1,000).
 "Pro" searches, which cost twice as much, are never asked for.
 
-The keys come from the server's settings: GOOGLE_PLACES_KEY searches and never leaves the server. GOOGLE_MAP_PICTURE_KEY stands in the picture's
+The keys come from the server's settings: GOOGLE_STICKS_MAP_KEY searches and never leaves the server. It is a name of its own on purpose: the
+delivery apps' address search (GOOGLE_PLACES_KEY) may fall back to the key that the phone apps carry, and anybody can copy that one. GOOGLE_MAP_PICTURE_KEY stands in the picture's
 address, so it opens pictures only, and only with the signature of GOOGLE_MAP_PICTURE_SECRET. Without the first one Sticks have
 no such tool; without the other two the card stands without its map. Both calls of the app are POST, since each writes (who
 draws the card, how many pictures went).
@@ -155,7 +156,7 @@ def _count(what, day_most, month_most):
 @_friendly
 def places_ready():
     user = _signed_in()
-    out = {"ready": bool(_setting("GOOGLE_PLACES_KEY"))}
+    out = {"ready": bool(_setting("GOOGLE_STICKS_MAP_KEY"))}
     if out["ready"] and stick_requester(user) is None:  # a person's own app: it knows the card
         if not _kept(DRAWS, parent=_name(user)):
             fx.db.set_default(DRAWS, json.dumps({"draws": 1}), parent=_name(user))
@@ -209,7 +210,7 @@ def _ask_google(words, country):
         body["regionCode"] = str(country).upper()
     try:
         r = fx.requests.post(SEARCH_URL, json=body, timeout=TIMEOUT, allow_redirects=False,
-                             headers={"X-Goog-Api-Key": _setting("GOOGLE_PLACES_KEY")})
+                             headers={"X-Goog-Api-Key": _setting("GOOGLE_STICKS_MAP_KEY")})
         status, got = r.status_code, (r.json() if r.status_code == 200 else None)
     except Exception as e:  # noqa: BLE001 - whatever went wrong on the way, the Stick hears one plain line
         fx.log_error("places: no answer", type(e).__name__)
@@ -228,7 +229,7 @@ def places_search(query, country=None):
     asked = stick_requester(user)
     if asked is None:
         raise PlacesError(NOT_A_STICK)
-    if not _setting("GOOGLE_PLACES_KEY"):
+    if not _setting("GOOGLE_STICKS_MAP_KEY"):
         raise PlacesError(NOT_READY)
     words = re.sub(r"\s+", " ", str(query or "")).strip()
     if not words or len(words) > MOST_WORDS:

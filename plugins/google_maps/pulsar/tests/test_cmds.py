@@ -16,7 +16,7 @@ import urllib.parse
 from unittest import mock
 
 ANN, BEN = "ann@example.test", "ben@example.test"
-KEY = {"GOOGLE_PLACES_KEY": "made-up-search-key"}
+KEY = {"GOOGLE_STICKS_MAP_KEY": "made-up-search-key"}
 PICTURE = {"GOOGLE_MAP_PICTURE_KEY": "made-up-picture-key", "GOOGLE_MAP_PICTURE_SECRET": "bWFkZS11cC1zZWNyZXQ="}
 
 
@@ -130,7 +130,7 @@ class Places(unittest.TestCase):
         self.assertEqual(SENT, [])
 
     def test_without_a_key_nothing_is_there_and_nothing_is_asked(self):
-        with mock.patch.dict(os.environ, {"GOOGLE_PLACES_KEY": " "}):
+        with mock.patch.dict(os.environ, {"GOOGLE_STICKS_MAP_KEY": " "}):
             self.assertEqual(m.places_ready(), {"ready": False})
             self.assertEqual(self.search()["message"], m.NOT_READY)
         self.assertEqual((SENT, any(STORE.rows.values())), ([], False))

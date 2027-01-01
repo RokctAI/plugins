@@ -10,7 +10,7 @@
     "pulsar": {"module": "pulsar/cmds.py"}
   },
   "auth": "none",
-  "platform_keys": ["GOOGLE_PLACES_KEY", "GOOGLE_MAP_PICTURE_KEY", "GOOGLE_MAP_PICTURE_SECRET"],
+  "platform_keys": ["GOOGLE_STICKS_MAP_KEY", "GOOGLE_MAP_PICTURE_KEY", "GOOGLE_MAP_PICTURE_SECRET"],
   "user_fields": [],
   "writes_need_approval": true,
   "profile": {
