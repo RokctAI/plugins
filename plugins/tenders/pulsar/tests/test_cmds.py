@@ -954,6 +954,52 @@ class BriefingTest(unittest.TestCase):
             self.assertEqual(got["link"], "", venue)  # only a meeting's own address is passed on
             self.assertNotIn("http", got["where"])
 
+    BUYER = {"contact_person": "Jane Buyer", "telephone": "015 555 0100", "email": "jane@buyer.example.test",
+             "documents": [{"title": "Bid", "url": "https://files.example.test/bid.pdf"}]}
+
+    def _task(self, **listing):
+        item = dict(self.ROAD, **listing)
+        (step,) = m.briefing_task(m.briefing_of(item), m._dt.datetime(2026, 12, 25), item)["subtasks"]
+        return step["subject"], step["instruction"]
+
+    def test_an_online_briefing_without_a_link_says_so_and_where_to_get_it(self):
+        step, notes = self._task(briefing_venue="MS Teams", **self.BUYER)
+        self.assertEqual(step, "Join online at 10:00: MS Teams")
+        self.assertIn("The listing gives no link. To get it, look in the tender's documents or ask the buyer: "
+                      "Jane Buyer, 015 555 0100, jane@buyer.example.test.", notes)
+        # Nobody named and no documents: it says what is left, and makes nothing up.
+        self.assertIn("The listing gives no link. To get it, ask the buyer.", self._task(
+            briefing_venue="Online", contact_person="N/A", telephone="", email=None, documents=[])[1])
+        step, notes = self._task(briefing_venue="Meeting ID: 322 190 208 775 662 4 Passcode: kQ34Jn6B", **self.BUYER)
+        self.assertEqual(step, "Join online at 10:00: Meeting ID: 322 190 208 775 662 4 Passcode: kQ34Jn6B")
+        self.assertIn("The listing gives no link. Join with the meeting ID and passcode", notes)
+        step, notes = self._task(briefing_venue="https://short.example.test/abc", **self.BUYER)
+        self.assertEqual(step, "Join online at 10:00: check the listing's link first")
+        self.assertIn("isn't a meeting address we know", notes)
+        self.assertNotIn("http", step + notes)
+        self.assertIn("The listing gives no date and no link, so look in the tender's documents or ask the buyer: Jane Buyer",
+                      self._task(briefing_venue="MS TEAMS", briefing_date_and_time="N/A", **self.BUYER)[1])
+        for fine in ("https://teams.microsoft.com/meet/37?p=Lo", "Municipal Shelter", "12 Link Road, Musina", "N/A"):
+            self.assertNotIn("no link", self._task(briefing_venue=fine, **self.BUYER)[1], fine)
+
+    def test_which_briefings_are_online(self):
+        for venue in ("Link on the ITT", "Link", "MS TEAM LINK", "Meeting ID: 373 263 310 272 187 Passcode: Ja7a4QE6", "Click here to Join meeting",
+                      "https://short.example.test/abc", "Will be held virtually"):
+            self.assertTrue(m.briefing_of(dict(self.ROAD, briefing_venue=venue))["online"], venue)
+        for venue in ("12 Link Road, Musina", "Link Building, Polokwane", "Town Hall, map at https://maps.example.test/x", "Municipal Shelter", "N/A"):
+            self.assertFalse(m.briefing_of(dict(self.ROAD, briefing_venue=venue))["online"], venue)
+
+    def test_the_engine_is_told_that_the_link_is_missing(self):
+        self.items[0].update(briefing_venue="MS Teams", **self.BUYER)
+        m.tender_answer("road", "accept")
+        (b,) = m.tender_briefings("2026-12-25T09:00")["briefings"]
+        self.assertEqual((b["state"], b["online"], b["link"], b["no_link"]), ("given", True, "", "none"))
+        kept = json.loads(FX.db.defaults["sticks_tender_briefings"])
+        del kept["road"]["no_link"]  # one that was given before this
+        FX.db.set_default("sticks_tender_briefings", json.dumps(kept))
+        (b,) = m.tender_briefings("2027-01-13T09:30")["briefings"]
+        self.assertEqual((b["state"], b["no_link"]), ("reminder", ""))
+
     def test_a_briefing_with_no_date_says_to_find_out_and_gets_its_date_later(self):
         self.items[0]["briefing_date_and_time"] = "N/A"
         m.tender_answer("road", "accept")
@@ -1006,7 +1052,7 @@ class BriefingTest(unittest.TestCase):
         self.assertIsNone(m._remind_at("", now))
 
     def test_a_briefing_after_the_closing_date_keeps_its_date_in_the_title_only(self):
-        task = m.briefing_task(m.briefing_of(self.ROAD), m._dt.datetime(2026, 12, 25), "2027-01-10 11:00")
+        task = m.briefing_task(m.briefing_of(self.ROAD), m._dt.datetime(2026, 12, 25), dict(self.ROAD, closing_date="2027-01-10 11:00"))
         self.assertIsNone(task["exp_end_date"])
         self.assertIn("14 Jan", task["subject"])
 
