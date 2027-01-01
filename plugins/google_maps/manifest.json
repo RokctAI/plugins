@@ -1,0 +1,26 @@
+{
+  "id": "google_maps",
+  "name": "Google Maps",
+  "summary": "Your Sticks find businesses and places and show them on a map.",
+  "icon": "icon.svg",
+  "category": "other",
+  "job": "other",
+  "plans": ["all"],
+  "sides": {
+    "pulsar": {"module": "pulsar/cmds.py"}
+  },
+  "auth": "none",
+  "platform_keys": ["GOOGLE_PLACES_KEY", "GOOGLE_MAP_PICTURE_KEY", "GOOGLE_MAP_PICTURE_SECRET"],
+  "user_fields": [],
+  "writes_need_approval": true,
+  "profile": {
+    "added": "2027-01",
+    "docs_url": "https://support.google.com/maps",
+    "tagline": "Find places on the map",
+    "about": "Ask a Stick for a business or a place near a town or an address, and it shows what Google Maps knows on a small map in the chat. Tap a place to open it in Google Maps. There is nothing to connect. Google gets the words of the search and never who asked. Each business has a number of searches a day.",
+    "made_by": "Google",
+    "made_by_url": "https://maps.google.com",
+    "privacy_url": "https://policies.google.com/privacy",
+    "prompts": ["Find three tyre shops in Polokwane"]
+  }
+}
