@@ -1003,7 +1003,10 @@ def tender_open_project(slug, kind="tender"):
 
 BRIEFING_SUBJECTS = ("Attend compulsory briefing", "Attend briefing")  # what project_brief names it
 BRIEFING_ID = "briefing-"  # how a briefing's client_id starts; productivity sends these at every pull while ahead
-ONLINE = re.compile(r"\b(teams|zoom|webex|google meet|online|virtual)\b", re.I)
+# "Link on the tender document" and "Meeting ID: 322 190 ..." are online too; "12 Link Road" is a street.
+ONLINE = re.compile(r"\b(?:teams|zoom|webex|google meet|online|virtual(?:ly)?|meeting id|passcode|join (?:the )?meeting"
+                    r"|link(?!\s+(?:road|rd|street|str|st|ave|avenue|drive|dr|lane|way|building|house|centre|center)\b))\b", re.I)
+JOIN_ID = re.compile(r"\b(?:meeting|teams) id\b\W*\d[\d ]{7,}", re.I)  # enough to join with, without a link
 MEETING = re.compile(r"https://(?:[\w-]+\.)*(?:teams\.microsoft\.com|teams\.live\.com|zoom\.us|meet\.google\.com|webex\.com)/[^\s<>\"]+", re.I)
 OVER = ("Completed", "Cancelled")
 
@@ -1024,7 +1027,9 @@ def _day_words(at, timed=True):
 
 def briefing_of(item):
     """The listing's briefing: {when, where, link, online, must, title}, or None when it has none. ``when`` is
-    "yyyy-mm-dd hh:mm", a bare date, or "" when the listing gives no date. ``link`` is a meeting's own address only."""
+    "yyyy-mm-dd hh:mm", a bare date, or "" when the listing gives no date. ``link`` is a meeting's own address only.
+    ``no_link`` says what an online one without it has: "id" (a meeting ID to join with), "web" (an address that is no
+    known meeting's, which is never passed on) or "none"."""
     if str(item.get("is_there_a_briefing_session", "")).lower() != "yes":
         return None
     at = _moment(item.get("briefing_date_and_time"))
@@ -1032,8 +1037,11 @@ def briefing_of(item):
     found = MEETING.search("%s %s" % (_known(item.get("briefing_teams_link")), venue))
     where = _clip(re.sub(r"\s+", " ", re.sub(r"https?://\S+", "", venue)).strip(" ,;:-"), FACT_MAX)
     title = about(item).get("about") or _known(item.get("title")).replace("Tender Opportunity: ", "")
+    web = bool(re.search(r"https?://", venue, re.I))
+    online = bool(found or ONLINE.search(venue) or (web and not where))
+    no_link = "" if found or not online else "id" if JOIN_ID.search(venue) else "web" if web else "none"
     return {"when": str(item.get("briefing_date_and_time")).strip()[:16].replace("T", " ") if at else "", "where": where,
-            "link": found.group(0) if found else "", "online": bool(found or ONLINE.search(venue)),
+            "link": found.group(0) if found else "", "online": online, "no_link": no_link,
             "must": str(item.get("is_it_compulsory", "")).lower() == "yes", "title": _clip(title, 80)}
 
 
@@ -1065,21 +1073,41 @@ def briefing_missed(item, now):
     return not _ahead(b["when"][:10] if b["when"].endswith(" 00:00") else b["when"], now)
 
 
-def briefing_task(b, now, closes=""):
+def _buyer(item):
+    """Whom the listing names for questions: "Jane Buyer, 015 555 0100, jane@buyer.example", or ""."""
+    return _clip(", ".join(x for x in (_known(item.get(k)) for k in ("contact_person", "telephone", "email")) if x), FACT_MAX)
+
+
+def _not_on_the_listing(b, item):
+    """What the listing leaves out that somebody needs to be at the briefing, and where to get it; "" when nothing."""
+    ask = "ask the buyer" + (": " + _buyer(item) if _buyer(item) else "")
+    look = ("look in the tender's documents or " if published_files(item) else "") + ask
+    if not b["when"]:
+        return "The listing gives no date%s, so %s." % (" and no link" if b["no_link"] in ("none", "web") else "", look)
+    if b["no_link"] == "id":
+        return "The listing gives no link. Join with the meeting ID and passcode, in the meeting's own app."
+    if b["no_link"] == "web":
+        return "The listing's link isn't a meeting address we know, so check it with the buyer before you open it. To get the right one, %s." % look
+    return "The listing gives no link. To get it, %s." % look if b["no_link"] else ""
+
+
+def briefing_task(b, now, item):
     """The fields of the owner's task. The list on the phone shows the title only and the page its steps, so the date
-    is in the title, and the place, and whether they must be there, in the one step."""
+    is in the title, and the place, and whether they must be there, in the one step. An online briefing without a link
+    says so, and where to get it (Ray 2027-01-01: "briefings that are online how are they being handled?")."""
+    closes = str(item.get("closing_date") or "")
     at, timed = _moment(b["when"]), len(b["when"]) > 10
     must = "Compulsory" if b["must"] else "Optional"
     subject = "%s briefing, %s: %s" % (must, _day_words(at, timed) if at else "no date given", b["title"])
-    where = b["where"] or ("the link is below" if b["link"] else "the listing doesn't say where")
+    where = b["where"] or ("the link is below" if b["link"] else "check the listing's link first" if b["no_link"] == "web" else "the listing doesn't say where")
     if at is None:
         step = "Find out when it is. Where: %s" % where
     else:
         step = "%s%s: %s" % ("Join online" if b["online"] else "Be there", at.strftime(" at %H:%M") if timed else "", where)
     notes = ["The listing says you must attend. A bid can be refused when nobody from the business was there."
              if b["must"] else "You may skip this one: the listing says it isn't compulsory."]
-    if at is None:
-        notes.append("The listing gives no date, so look in the tender's documents or ask the buyer.")
+    if _not_on_the_listing(b, item):
+        notes.append(_not_on_the_listing(b, item))
     if b["link"]:
         notes.append("Join at %s" % b["link"])
     # A task may not end after its project, so a date the listing sets past its own closing date stays in the title only.
@@ -1118,7 +1146,7 @@ def _give_briefing(slug, item, project, owner, now):
                       fields=["name", "status"]) if project else []
     if any(r.get("status") in OVER for r in rows):
         return None
-    fields = briefing_task(b, now, str(item.get("closing_date") or ""))
+    fields = briefing_task(b, now, item)
     mine = {"owner": owner, "client_id": BRIEFING_ID + uuid.uuid4().hex}
     if rows:
         doc = fx.get_doc("Task", rows[0]["name"])
@@ -1155,7 +1183,7 @@ def _look_at_briefing(row, item, now, owner):
         return "given"
     if b and b["when"] and _ahead(b["when"], now) and any(b[k] != row.get(k) for k in ("when", "where", "link", "must")):
         doc = fx.get_doc("Task", row["task"])
-        _put(doc, briefing_task(b, now, str(item.get("closing_date") or "")))
+        _put(doc, briefing_task(b, now, item))
         doc.save(ignore_permissions=True)
         row.update(b, told="")
         return "changed"
@@ -1171,7 +1199,7 @@ def _look_at_briefing(row, item, now, owner):
 def tender_briefings(now=None):
     """The briefings of this business's accepted tenders, given to its owner (see above). Only the engine's own code
     calls it, as the business's chief of staff and signed for the owner. ``now`` is the business's own time. Returns
-    {briefings: [{slug, state, title, when, where, link, online, must}]}: state is "given", "changed" or "reminder", and
+    {briefings: [{slug, state, title, when, where, link, online, must, no_link}]}: state is "given", "changed" or "reminder", and
     a briefing with nothing new is left out."""
     asked = _stick_requester(_signed_in())
     if not asked:
@@ -1199,7 +1227,8 @@ def tender_briefings(now=None):
             continue
         if state:
             fx.db.set_default("sticks_tender_briefings", json.dumps(kept))
-            out.append(dict({k: kept[slug][k] for k in ("title", "when", "where", "link", "online", "must")}, slug=slug, state=state))
+            out.append(dict({k: kept[slug][k] for k in ("title", "when", "where", "link", "online", "must")}, slug=slug, state=state,
+                            no_link=kept[slug].get("no_link", "")))
     return {"briefings": out}
 
 
