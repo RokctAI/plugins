@@ -576,7 +576,8 @@ def not_for_us(item, profile, today):
     """What the listing's own words ask and the business hasn't got, for the card's "Missing" line (the older tender app
     held a find against the business before anybody spent time on it; Ray 2026-12-28). Only what stands there:
     - a CIDB grade, against the grade the owner wrote beside "CIDB grading". A list of grades is met by any of them;
-    - a compulsory briefing that is over."""
+    - a compulsory briefing that is over: only for the brief of a tender accepted late, since one like that is no
+      longer offered (briefing_missed)."""
     out = []
     lines = re.split(r"[\n.;]", " . ".join(str(item.get(k) or "") for k in ("title", "description", "about")))
     asked = [g for line in lines if re.search(r"\bcidb\b|\bgrad(?:e|ing)\b", line, re.I) for g in _grades(line)]
@@ -801,7 +802,8 @@ def _fit_among(kind, prefs, slugs):
     """Which of these finds, already raised as open cards, fit the picks as they are now (Ray 2026-12-28: "Il need the
     app now as now il get flooded with tenders for one business"). The engine takes the unfit ones off the Asks list and
     raises them again once a widened pick fits them while they are open. unfit names only what the picks leave out:
-    one that closed, left the list or was answered or declined is in neither list, so its card is left as it is. With
+    one that closed, left the list or was answered or declined is in neither list, so its card is left as it is. A
+    tender whose compulsory briefing is over is unfit too, and fits again when its listing moves the briefing. With
     no picks saved nothing fits, as nothing is raised then. Without tenders here (ONLY_HERE) neither list is given."""
     if kind == "tender" and not _tenders_for_us():
         return {"kind": kind, "message": ONLY_HERE}
@@ -815,6 +817,9 @@ def _fit_among(kind, prefs, slugs):
              and not (kind == "tender" and is_notice(i))
              and str(i.get("status", "ACTIVE")).upper() in ("ACTIVE", "OPEN", "")]
     fits = matches(still, prefs, ()) if prefs is not None else []
+    if kind == "tender":  # raised while there was still time for its compulsory briefing, which is over now
+        wall = fx.wall_now()
+        fits = [i for i in fits if not briefing_missed(i, wall)]
     if kind == "grant":  # a card raised before its list named the countries, or an article, goes too
         fits = for_us(fits, _our_country())
     kept = {i["slug"] for i in fits}
@@ -847,13 +852,14 @@ def tender_matches(kind="tender", among=None):
     answered = _get_json("sticks_%s_answers" % kind, {})
     profile, today = _compliance(), _today()
     numbers = set(_get_json("sticks_%s_declined_numbers" % kind, []))
+    wall = fx.wall_now()
     listed = _feed(kind)
     try:
         _keep_about(kind, listed)
     except Exception:  # nor does keeping what the projects are about
         fx.log_error("project about", fx.get_traceback())
     fresh = [i for i in listed if str(i.get("tender_number") or "").strip().lower() not in numbers
-             and not (kind == "tender" and is_notice(i))]
+             and not (kind == "tender" and (is_notice(i) or briefing_missed(i, wall)))]
     found = ranked(matches(fresh, prefs, answered), _get_json("sticks_%s_feedback" % kind, {}), today)
     home = _our_country() if kind == "grant" else ""
     if kind == "grant":
@@ -1046,6 +1052,17 @@ def _ahead(when, now):
     """Whether a briefing is still to come. One without a time counts until its day is over, one without a date always."""
     at = _moment(when)
     return at is None or (at > now if len(when) > 10 else at.date() >= now.date())
+
+
+def briefing_missed(item, now):
+    """A tender nobody can bid on any more though it is still open: its compulsory briefing is over (Ray 2027-01-01: "when
+    tender is not closed yet but its compulsary briefing is passed, it should not be offered"). now is the business's
+    wall time (fx.wall_now), as the listing's times are. A briefing whose day the listing doesn't give (N/A, or the
+    list's year 1) is never over, and one at 00:00 has a day only."""
+    b = briefing_of(item)
+    if not b or not b["must"] or b["when"] < "2000":
+        return False
+    return not _ahead(b["when"][:10] if b["when"].endswith(" 00:00") else b["when"], now)
 
 
 def briefing_task(b, now, closes=""):

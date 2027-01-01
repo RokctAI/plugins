@@ -32,6 +32,7 @@ class _DB:
 FX = types.SimpleNamespace(
     conf={}, session=types.SimpleNamespace(user="owner@example.test"), db=_DB(),
     log_error=lambda *a, **k: None, get_traceback=lambda: "", nowdate=lambda: "2026-12-01",
+    wall_now=lambda: __import__("datetime").datetime(2026, 12, 1, 9),
 )
 STICK = {"user": None}
 _pulsar = _stub("pulsar")
@@ -305,6 +306,46 @@ class Tenders(unittest.TestCase):
         got = m.tender_matches()
         self.assertEqual([i["slug"] for i in got["matches"]], ["a", "c"])
         self.assertIn("compliance_gaps", got["matches"][0])
+
+    # Ray 2027-01-01: "when tender is not closed yet but its compulsary briefing is passed, it should not be offered".
+    def _hall_with(self, **briefing):
+        m.tender_prefs_set(categories=["Construction"])
+        hall = dict(self.AMONG[0], is_there_a_briefing_session="Yes", is_it_compulsory="Yes", **briefing)
+        old, m._feed = m._feed, lambda kind: [dict(hall)]
+        try:
+            new, card = m.tender_matches(), m.tender_matches(among=["hall"])
+        finally:
+            m._feed = old
+        offered = [i["slug"] for i in new["matches"]]
+        self.assertEqual([i["slug"] for i in card["fit"]], offered)  # a card in Asks goes by the same rule as a new find
+        self.assertEqual(card["unfit"], [] if offered else ["hall"])
+        return bool(offered)
+
+    def test_a_tender_whose_compulsory_briefing_is_over_is_not_offered_and_its_open_card_goes(self):
+        # It is Tuesday 1 December, 09:00 on the business's wall.
+        for over in ("2026-11-30 10:00", "2026-12-01 08:30", "2026-12-01 09:00", "2026-12-01T08:30:00", "2026-11-30", "2026-11-30 00:00"):
+            self.assertFalse(self._hall_with(briefing_date_and_time=over), over)
+        for ahead in ("2026-12-01 09:30", "2026-12-02 08:00", "2026-12-01", "2026-12-01 00:00"):  # a day alone lasts all day
+            self.assertTrue(self._hall_with(briefing_date_and_time=ahead), ahead)
+
+    def test_a_briefing_with_no_date_an_optional_one_or_none_hides_no_tender(self):
+        for unknown in ("N/A", "", None, "0001-01-01 00:00", "0001-01-01", "See Documents", "2026-13-40 10:00"):
+            self.assertTrue(self._hall_with(briefing_date_and_time=unknown), unknown)
+        past = {"briefing_date_and_time": "2026-11-30 10:00"}
+        for other in ({"is_it_compulsory": "No"}, {"is_it_compulsory": None}, {"is_there_a_briefing_session": "No"}):
+            self.assertFalse(m.briefing_missed({"is_there_a_briefing_session": "Yes", "is_it_compulsory": "Yes", **past, **other}, FX.wall_now()), other)
+        self.assertFalse(m.briefing_missed({"title": "no such fields"}, FX.wall_now()))
+
+    def test_an_accepted_tender_keeps_its_project_after_the_briefing(self):
+        item = dict(self.AMONG[0], is_there_a_briefing_session="Yes", is_it_compulsory="Yes", briefing_date_and_time="2026-11-30 10:00")
+        FX.db.defaults["sticks_tender_answers"] = json.dumps({"hall": "accept"})
+        m.tender_prefs_set(categories=["Construction"])
+        old, m._feed = m._feed, lambda kind: [dict(item)]
+        try:
+            self.assertEqual(m.tender_matches(among=["hall"]), {"kind": "tender", "fit": [], "unfit": []})  # in neither list: left alone
+            self.assertNotEqual(m.tender_open_project("hall")["status"], "error")
+        finally:
+            m._feed = old
 
     # Ray 2026-12-28: "Il need the app now as now il get flooded with tenders for one business". The engine asks which
     # open cards still fit the picks, and takes the others off the Asks list.
@@ -1124,7 +1165,7 @@ class KeptTest(BriefingTest):
 
     def setUp(self):
         super().setUp()
-        self.addCleanup(FX.__dict__.pop, "wall_now", None)
+        self.addCleanup(setattr, FX, "wall_now", FX.wall_now)
         FX.wall_now = lambda: m._dt.datetime(2026, 12, 28, 13)
 
     def test_it_becomes_the_persons_own_task_with_the_date_and_a_reminder(self):

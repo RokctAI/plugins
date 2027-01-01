@@ -15,6 +15,9 @@ more than one business picks the space at the top of that screen first: each bus
    person's phone. Whoever has the briefing can record it in the Sticks app. Send brings the words only, never the sound
    (`tenders.briefing_words`): a private text file on the project, and the business's Stick reads them
    (`tenders.briefings_heard`).
+   An open tender whose compulsory briefing is over is not offered any more, by the time the listing gives, and its card
+   leaves Asks at the next hourly look if nobody answered it. It comes back when the listing moves the briefing. A
+   briefing that is optional, or has no date on the listing, hides nothing, and an accepted tender is left alone.
    What a business accepted and its Stick never planned is named by `tenders.unplanned`; the engine has each planned once.
 
 4. A grant is offered only where the business may apply. The public list names a grant's countries as its source gives
