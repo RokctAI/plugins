@@ -7,8 +7,17 @@
   "job": "books",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["qbo_list_invoices", "qbo_get_invoice", "qbo_list_customers", "qbo_create_customer", "qbo_create_invoice"]}
+    "pulsar": { "module": "pulsar/cmds.py" },
+    "sticks": {
+      "entry": "sticks/index.ts",
+      "tools": [
+        "qbo_list_invoices",
+        "qbo_get_invoice",
+        "qbo_list_customers",
+        "qbo_create_customer",
+        "qbo_create_invoice"
+      ]
+    }
   },
   "auth": "oauth2",
   "platform_keys": ["QBO_CLIENT_ID", "QBO_CLIENT_SECRET"],
@@ -26,11 +35,23 @@
     "sign_in_host": "intuit.com",
     "prompts": ["Who owes us money this month?"],
     "tools": [
-      {"name": "qbo_list_invoices", "title": "See your invoices", "asks": false},
-      {"name": "qbo_get_invoice", "title": "Read an invoice", "asks": false},
-      {"name": "qbo_list_customers", "title": "See your customers", "asks": false},
-      {"name": "qbo_create_customer", "title": "Add a customer", "asks": true},
-      {"name": "qbo_create_invoice", "title": "Make an invoice", "asks": true}
+      {
+        "name": "qbo_list_invoices",
+        "title": "See your invoices",
+        "asks": false
+      },
+      { "name": "qbo_get_invoice", "title": "Read an invoice", "asks": false },
+      {
+        "name": "qbo_list_customers",
+        "title": "See your customers",
+        "asks": false
+      },
+      {
+        "name": "qbo_create_customer",
+        "title": "Add a customer",
+        "asks": true
+      },
+      { "name": "qbo_create_invoice", "title": "Make an invoice", "asks": true }
     ]
   }
 }

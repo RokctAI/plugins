@@ -7,7 +7,7 @@
   "job": "tenders",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/cmds.py"}
+    "pulsar": { "module": "pulsar/cmds.py" }
   },
   "auth": "none",
   "platform_keys": [],
