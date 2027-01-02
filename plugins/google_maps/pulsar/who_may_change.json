@@ -1,5 +1,5 @@
 {
- "api.sticks.places.ready": "own",
- "api.sticks.places.card": "own",
- "api.sticks.places.search": "business"
+  "api.sticks.places.ready": "own",
+  "api.sticks.places.card": "own",
+  "api.sticks.places.search": "business"
 }

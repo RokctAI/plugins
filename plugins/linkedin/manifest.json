@@ -7,8 +7,11 @@
   "job": "other",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/cmds.py"},
-    "sticks": {"entry": "sticks/index.ts", "tools": ["linkedin_profile", "linkedin_post"]}
+    "pulsar": { "module": "pulsar/cmds.py" },
+    "sticks": {
+      "entry": "sticks/index.ts",
+      "tools": ["linkedin_profile", "linkedin_post"]
+    }
   },
   "auth": "oauth2",
   "platform_keys": ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET"],
@@ -26,8 +29,12 @@
     "sign_in_host": "linkedin.com",
     "prompts": ["Write a LinkedIn post about what we finished this week."],
     "tools": [
-      {"name": "linkedin_profile", "title": "See whose profile is connected", "asks": false},
-      {"name": "linkedin_post", "title": "Post on your profile", "asks": true}
+      {
+        "name": "linkedin_profile",
+        "title": "See whose profile is connected",
+        "asks": false
+      },
+      { "name": "linkedin_post", "title": "Post on your profile", "asks": true }
     ]
   }
 }

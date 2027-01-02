@@ -7,15 +7,15 @@
   "job": "email",
   "plans": ["all"],
   "sides": {
-    "pulsar": {"module": "pulsar/cmds.py"}
+    "pulsar": { "module": "pulsar/cmds.py" }
   },
   "auth": "imap_smtp",
   "platform_keys": [],
   "user_fields": [
-    {"key": "email_address", "label": "Email address"},
-    {"key": "password", "label": "Password or app password", "secret": true},
-    {"key": "imap_host", "label": "IMAP server (optional)"},
-    {"key": "smtp_host", "label": "SMTP server (optional)"}
+    { "key": "email_address", "label": "Email address" },
+    { "key": "password", "label": "Password or app password", "secret": true },
+    { "key": "imap_host", "label": "IMAP server (optional)" },
+    { "key": "smtp_host", "label": "SMTP server (optional)" }
   ],
   "writes_need_approval": true,
   "profile": {
@@ -23,6 +23,9 @@
     "tagline": "Any mailbox, read and sent from one place",
     "about": "Connect any mailbox that speaks IMAP and SMTP, such as Outlook, Yahoo or a mailbox on your own domain. Your Sticks can read and search your mail, open the files in it, pull out what needs you, and draft and send replies. Anything that sends asks you first.",
     "made_by": "Any mail provider",
-    "prompts": ["What came in today that needs me?", "Reply to the last customer email"]
+    "prompts": [
+      "What came in today that needs me?",
+      "Reply to the last customer email"
+    ]
   }
 }
